@@ -3,6 +3,8 @@ import type { RStream } from 'node-routeros';
 import { router, attrs } from '../routeros/client.js';
 
 const IFACE = /^[\w.\-@ ]{1,32}$/;
+/** node-routeros entrega a veces un array de filas (!re agrupados) y a veces una sola fila. */
+const rowsOf = (d: any): any[] => (Array.isArray(d) ? d : d ? [d] : []);
 const ADDR = /^[0-9a-fA-F:.\/]{1,45}$/;
 
 /**
@@ -42,8 +44,10 @@ export async function wsRoutes(app: FastifyInstance) {
             ['/interface/monitor-traffic', `=interface=${m.interface}`],
             (err, d) => {
               if (err) return send({ id, error: err.message });
-              if (d) send({ id, data: { t: Date.now(), rx: Number(d['rx-bits-per-second']), tx: Number(d['tx-bits-per-second']),
-                rxp: Number(d['rx-packets-per-second']), txp: Number(d['tx-packets-per-second']) } });
+              for (const r of rowsOf(d)) {
+                const n = (k: string) => { const v = Number(r[k]); return Number.isFinite(v) ? v : 0; };
+                send({ id, data: { t: Date.now(), rx: n('rx-bits-per-second'), tx: n('tx-bits-per-second'), rxp: n('rx-packets-per-second'), txp: n('tx-packets-per-second') } });
+              }
             });
           streams.set(id, { stream });
         }
@@ -66,9 +70,9 @@ export async function wsRoutes(app: FastifyInstance) {
             })],
             (err, d) => {
               if (err) return send({ id, error: err.message });
-              if (d) buf.push({
-                src: d['src-address'], dst: d['dst-address'], proto: d['ip-protocol'], sport: d['src-port'], dport: d['dst-port'],
-                tx: Number(d['tx'] ?? 0), rx: Number(d['rx'] ?? 0), txp: Number(d['tx-packets'] ?? 0), rxp: Number(d['rx-packets'] ?? 0),
+              for (const r of rowsOf(d)) buf.push({
+                src: r['src-address'], dst: r['dst-address'], proto: r['ip-protocol'], sport: r['src-port'], dport: r['dst-port'],
+                tx: Number(r['tx'] ?? 0), rx: Number(r['rx'] ?? 0), txp: Number(r['tx-packets'] ?? 0), rxp: Number(r['rx-packets'] ?? 0),
               });
             });
           streams.set(id, { stream, timer });

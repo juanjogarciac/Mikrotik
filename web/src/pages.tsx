@@ -69,7 +69,7 @@ export function Traffic() {
     ws.current = openWS((m) => {
       if (m.error) return setErr(m.error);
       if (!m.data) return;
-      latest.current[String(m.id ?? '').replace('traffic:', '')] = { t: Date.now(), rx: m.data.rx, tx: m.data.tx };
+      latest.current[String(m.id ?? '').replace('traffic:', '')] = { t: Date.now(), rx: Number(m.data.rx) || 0, tx: Number(m.data.tx) || 0 };
     });
     // una muestra por segundo con el último valor de cada interfaz seleccionada
     const tick = setInterval(() => {

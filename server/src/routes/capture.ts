@@ -182,9 +182,9 @@ function parsePacket(d: any): Parsed | null {
   if (!s.ip || !dd.ip) return null;
   const proto = String(d['ip-protocol'] ?? d.protocol ?? '').split(':').pop()!.toLowerCase();
   return {
-    t: Date.now(), iface: String(d.interface ?? ''), dir: String(d.direction ?? '').toLowerCase(),
+    t: Date.now(), iface: String(d.interface ?? ''), dir: d.dir === '<-' ? 'rx' : d.dir === '->' ? 'tx' : String(d.direction ?? '').toLowerCase(),
     src: s.ip, sport: s.port, dst: dd.ip, dport: dd.port, proto, size: Number(d.size ?? 0),
-    smac: d['src-mac-address'], dmac: d['dst-mac-address'], s: s.num!, d: dd.num!,
+    smac: d['src-mac'] ?? d['src-mac-address'], dmac: d['dst-mac'] ?? d['dst-mac-address'], s: s.num!, d: dd.num!,
   };
 }
 
@@ -301,13 +301,14 @@ async function startCapture(iface?: string): Promise<Capture> {
           ? `El usuario de la API necesita la política "sniff" (${err.message})` : `sniffer: ${err.message}`;
         return;
       }
-      if (!d) return;
-      c.seen++;
-      if (c.seen === 1) c.rawSample = d;
-      const p = parsePacket(d);
-      // se descarta el tráfico de la propia API (puerto del router) para no capturarnos a nosotros mismos
-      if (!p || p.sport === config.router.port || p.dport === config.router.port) { c.ignored++; return; }
-      if (c.buf.length < MAX_PENDING) c.buf.push(p);
+      for (const row of Array.isArray(d) ? d : d ? [d] : []) {
+        c.seen++;
+        if (c.seen === 1) c.rawSample = row;
+        const p = parsePacket(row);
+        // se descarta el tráfico de la propia API (puerto del router) para no capturarnos a nosotros mismos
+        if (!p || p.sport === config.router.port || p.dport === config.router.port) { c.ignored++; continue; }
+        if (c.buf.length < MAX_PENDING) c.buf.push(p);
+      }
     });
   } catch (e: any) {
     c.error = `No se pudo iniciar el sniffer: ${e?.message ?? e}`;

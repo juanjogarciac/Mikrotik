@@ -33,11 +33,13 @@ export function openWS(onMsg: (m: any) => void): { send: (o: unknown) => void; c
 }
 
 export const fmtBits = (b: number) => {
+  if (typeof b !== 'number' || !Number.isFinite(b)) return '';
   const u = ['bps', 'kbps', 'Mbps', 'Gbps']; let i = 0;
   while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
   return `${b.toFixed(b < 10 ? 2 : 1)} ${u[i]}`;
 };
 export const fmtBytes = (b: number) => {
+  if (typeof b !== 'number' || !Number.isFinite(b)) return '';
   const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
   return `${b.toFixed(b < 10 && i ? 2 : 0)} ${u[i]}`;
