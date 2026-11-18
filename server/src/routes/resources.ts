@@ -11,29 +11,17 @@ import { audit } from '../audit.js';
 interface Res { path: string; ro?: boolean; remove?: boolean; order?: boolean; toggle?: boolean; hide?: string[] }
 
 export const RESOURCES: Record<string, Res> = {
-  interfaces:       { path: '/interface', toggle: true, ro: true },
-  vlan:             { path: '/interface/vlan', toggle: true },
-  bridge:           { path: '/interface/bridge', toggle: true },
-  'bridge-port':    { path: '/interface/bridge/port', toggle: true },
-  'bridge-vlan':    { path: '/interface/bridge/vlan', toggle: true },
-  wifi:             { path: '/interface/wifi', toggle: true },
+  interfaces:       { path: '/interface', ro: true },
   'wifi-clients':   { path: '/interface/wifi/registration-table', ro: true },
-  'ip-address':     { path: '/ip/address', toggle: true },
-  routes:           { path: '/ip/route', toggle: true },
-  'dhcp-server':    { path: '/ip/dhcp-server', toggle: true },
-  'dhcp-network':   { path: '/ip/dhcp-server/network' },
-  'dhcp-pool':      { path: '/ip/pool' },
+  arp:              { path: '/ip/arp', ro: true },
   'dhcp-lease':     { path: '/ip/dhcp-server/lease', toggle: true },
-  'dns-static':     { path: '/ip/dns/static', toggle: true },
-  'fw-filter':      { path: '/ip/firewall/filter', toggle: true, order: true },
-  'fw-nat':         { path: '/ip/firewall/nat', toggle: true, order: true },
-  'fw-mangle':      { path: '/ip/firewall/mangle', toggle: true, order: true },
-  'fw-raw':         { path: '/ip/firewall/raw', toggle: true, order: true },
+  // Firewall: solo lectura (ver reglas y contadores; la captura está en /api/capture)
+  'fw-filter':      { path: '/ip/firewall/filter', ro: true },
+  'fw-nat':         { path: '/ip/firewall/nat', ro: true },
+  'fw-mangle':      { path: '/ip/firewall/mangle', ro: true },
+  'fw-raw':         { path: '/ip/firewall/raw', ro: true },
   'address-list':   { path: '/ip/firewall/address-list', toggle: true },
   connections:      { path: '/ip/firewall/connection', ro: true, remove: true },
-  'ppp-secret':     { path: '/ppp/secret', toggle: true, hide: ['password'] },
-  'ppp-active':     { path: '/ppp/active', ro: true, remove: true },
-  'ppp-profile':    { path: '/ppp/profile' },
   log:              { path: '/log', ro: true },
 };
 

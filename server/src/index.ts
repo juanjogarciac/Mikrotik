@@ -9,6 +9,8 @@ import { authRoutes, initAuth } from './auth.js';
 import { resourceRoutes } from './routes/resources.js';
 import { systemRoutes } from './routes/system.js';
 import { wsRoutes } from './routes/ws.js';
+import { captureRoutes } from './routes/capture.js';
+import { lookupRoutes } from './routes/lookup.js';
 import { router } from './routeros/client.js';
 
 assertConfig();
@@ -37,6 +39,8 @@ await app.register(authRoutes);
 await app.register(systemRoutes);
 await app.register(resourceRoutes);
 await app.register(wsRoutes);
+await app.register(captureRoutes);
+await app.register(lookupRoutes);
 
 const webDir = resolve(process.env.WEB_DIR ?? '../web/dist');
 if (existsSync(webDir)) {

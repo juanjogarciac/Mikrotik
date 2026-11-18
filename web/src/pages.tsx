@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmtBits, fmtBytes, list, openWS } from './api';
-import { Chart } from './Chart';
+import { DataTable } from './sort';
+import { PALETTE, TrafficChart, type Dir, type Point } from './TrafficChart';
 
-const MAX = 180; // puntos en la gráfica (~3 min)
+const MAX_POINTS = 600; // 10 min a 1 muestra/s
 
 export function Dashboard() {
   const [sys, setSys] = useState<any>();
@@ -27,15 +28,15 @@ export function Dashboard() {
         <Stat label="Disco" value={fmtBytes(Number(r['free-hdd-space']))} sub={`libre de ${fmtBytes(Number(r['total-hdd-space']))}`} />
       </div>}
       <h3>Interfaces</h3>
-      <div className="tablewrap"><table>
-        <thead><tr><th>Nombre</th><th>Tipo</th><th>Estado</th><th>RX</th><th>TX</th><th>Errores</th></tr></thead>
-        <tbody>{ifs.map((i) => (
-          <tr key={i.name} className={i.disabled === 'true' ? 'off' : ''}>
-            <td>{i.name}</td><td>{i.type}</td>
-            <td><span className={'dot ' + (i.running === 'true' ? 'on' : 'down')} />{i.disabled === 'true' ? 'deshabilitada' : i.running === 'true' ? 'activa' : 'sin enlace'}</td>
-            <td>{fmtBytes(Number(i['rx-byte']))}</td><td>{fmtBytes(Number(i['tx-byte']))}</td><td>{Number(i['rx-error']) + Number(i['tx-error'])}</td>
-          </tr>))}</tbody>
-      </table></div>
+      <DataTable rows={ifs.map((i) => ({ ...i, _state: i.disabled === 'true' ? 'deshabilitada' : i.running === 'true' ? 'activa' : 'sin enlace', _err: Number(i['rx-error']) + Number(i['tx-error']) }))}
+        rowKey={(i) => i.name} rowClass={(i) => (i.disabled === 'true' ? 'off' : '')}
+        columns={[
+          { key: 'name', label: 'Nombre' }, { key: 'type', label: 'Tipo' },
+          { key: '_state', label: 'Estado', render: (i) => <><span className={'dot ' + (i.running === 'true' ? 'on' : 'down')} />{i._state}</> },
+          { key: 'rx-byte', label: 'RX', render: (i) => fmtBytes(Number(i['rx-byte'])) },
+          { key: 'tx-byte', label: 'TX', render: (i) => fmtBytes(Number(i['tx-byte'])) },
+          { key: '_err', label: 'Errores' },
+        ]} />
     </div>
   );
 }
@@ -47,56 +48,81 @@ const Stat = ({ label, value, sub, bar }: { label: string; value: string; sub?: 
 );
 
 export function Traffic() {
-  const [ifaces, setIfaces] = useState<string[]>([]);
+  const [ifs, setIfs] = useState<any[]>([]);
   const [sel, setSel] = useState<string[]>([]);
-  const [series, setSeries] = useState<Record<string, number[][]>>({}); // iface -> [t, rx, tx]
+  const [points, setPoints] = useState<Point[]>([]);
+  const [dir, setDir] = useState<Dir>('both');
+  const [win, setWin] = useState(180);
   const [err, setErr] = useState('');
   const ws = useRef<ReturnType<typeof openWS> | undefined>(undefined);
   const subscribed = useRef(new Set<string>());
+  const latest = useRef<Record<string, { t: number; rx: number; tx: number }>>({});
+  const selRef = useRef<string[]>([]);
+  selRef.current = sel;
 
   useEffect(() => {
     list('interfaces').then((r) => {
-      const names = r.map((i) => i.name);
-      setIfaces(names);
-      const first = r.find((i) => i.running === 'true' && i.type === 'ether') ?? r[0];
-      if (first) setSel([first.name]);
+      setIfs(r);
+      // por defecto: todas las interfaces activas
+      setSel(r.filter((i) => i.running === 'true' && i.disabled !== 'true').map((i) => i.name));
     }).catch((e) => setErr(e.message));
     ws.current = openWS((m) => {
       if (m.error) return setErr(m.error);
-      const iface = String(m.id ?? '').replace('traffic:', '');
       if (!m.data) return;
-      setSeries((prev) => {
-        const s = prev[iface] ?? [[], [], []];
-        const push = (a: number[], v: number) => { const n = [...a, v]; return n.length > MAX ? n.slice(-MAX) : n; };
-        return { ...prev, [iface]: [push(s[0], m.data.t / 1000), push(s[1], m.data.rx), push(s[2], m.data.tx)] };
-      });
+      latest.current[String(m.id ?? '').replace('traffic:', '')] = { t: Date.now(), rx: m.data.rx, tx: m.data.tx };
     });
-    return () => ws.current?.close();
+    // una muestra por segundo con el último valor de cada interfaz seleccionada
+    const tick = setInterval(() => {
+      const t = Date.now(); const v: Point['v'] = {};
+      for (const n of selRef.current) { const l = latest.current[n]; if (l && t - l.t < 4000) v[n] = [l.rx, l.tx]; }
+      setPoints((p) => { const n = [...p, { t, v }]; return n.length > MAX_POINTS ? n.slice(-MAX_POINTS) : n; });
+    }, 1000);
+    return () => { clearInterval(tick); ws.current?.close(); };
   }, []);
 
   useEffect(() => {
     for (const i of sel) if (!subscribed.current.has(i)) { ws.current?.send({ type: 'traffic', interface: i }); subscribed.current.add(i); }
-    for (const i of [...subscribed.current]) if (!sel.includes(i)) { ws.current?.send({ type: 'stop', id: `traffic:${i}` }); subscribed.current.delete(i); }
+    for (const i of [...subscribed.current]) if (!sel.includes(i)) { ws.current?.send({ type: 'stop', id: `traffic:${i}` }); subscribed.current.delete(i); delete latest.current[i]; }
   }, [sel]);
 
+  const colors = useMemo(() => Object.fromEntries(ifs.map((i, n) => [i.name, PALETTE[n % PALETTE.length]])), [ifs]);
+  const peaks = useMemo(() => {
+    const m: Record<string, [number, number]> = {};
+    for (const p of points) for (const [k, v] of Object.entries(p.v)) if (v) { const o = m[k] ?? [0, 0]; m[k] = [Math.max(o[0], v[0]), Math.max(o[1], v[1])]; }
+    return m;
+  }, [points]);
+  const lastPt = points[points.length - 1];
   const toggle = (i: string) => setSel((s) => (s.includes(i) ? s.filter((x) => x !== i) : [...s, i]));
-  const labels = useMemo(() => ['RX', 'TX'], []);
+
+  const rows = ifs.map((i) => ({
+    ...i, _on: sel.includes(i.name), _rx: lastPt?.v[i.name]?.[0], _tx: lastPt?.v[i.name]?.[1],
+    _prx: peaks[i.name]?.[0], _ptx: peaks[i.name]?.[1],
+    _state: i.disabled === 'true' ? 'deshabilitada' : i.running === 'true' ? 'activa' : 'sin enlace',
+  }));
+  const bits = (v?: number) => (v === undefined ? '' : fmtBits(v));
+
   return (
     <div>
-      <h2>Tráfico en tiempo real</h2>
+      <div className="toolbar">
+        <h2>Tráfico en tiempo real</h2>
+        <div className="seg">{([['both', '▼▲ RX+TX'], ['rx', '▼ RX'], ['tx', '▲ TX']] as [Dir, string][]).map(([d, l]) => <button key={d} className={dir === d ? 'on' : ''} onClick={() => setDir(d)}>{l}</button>)}</div>
+        <div className="seg">{[[60, '1 min'], [180, '3 min'], [600, '10 min']].map(([s, l]) => <button key={s} className={win === s ? 'on' : ''} onClick={() => setWin(s as number)}>{l}</button>)}</div>
+        <button onClick={() => setSel(ifs.filter((i) => i.running === 'true' && i.disabled !== 'true').map((i) => i.name))}>Solo activas</button>
+        <button onClick={() => setSel(ifs.map((i) => i.name))}>Todas</button>
+        <button onClick={() => setSel([])}>Ninguna</button>
+      </div>
       {err && <div className="error">{err}</div>}
-      <div className="chips">{ifaces.map((i) => <button key={i} className={sel.includes(i) ? 'chip on' : 'chip'} onClick={() => toggle(i)}>{i}</button>)}</div>
-      {sel.map((i) => {
-        const s = series[i] ?? [[], [], []];
-        const last = (a: number[]) => a[a.length - 1] ?? 0;
-        return (
-          <div className="card" key={i}>
-            <div className="toolbar"><h3>{i}</h3>
-              <span className="rx">▼ {fmtBits(last(s[1]))}</span><span className="tx">▲ {fmtBits(last(s[2]))}</span>
-              <span className="muted">pico ▼ {fmtBits(Math.max(0, ...s[1]))} ▲ {fmtBits(Math.max(0, ...s[2]))}</span></div>
-            <Chart data={s} labels={labels} />
-          </div>);
-      })}
+      <div className="card"><TrafficChart points={points} series={sel} colors={colors} dir={dir} windowSec={win} />
+        {dir === 'both' && <div className="muted small">Línea continua = RX (descarga) · línea discontinua = TX (subida)</div>}</div>
+      <DataTable rows={rows} rowKey={(i) => i.name} rowClass={(i) => (i._on ? '' : 'off')} empty="Cargando interfaces…"
+        columns={[
+          { key: '_on', label: 'Ver', render: (i) => <input type="checkbox" checked={i._on} onChange={() => toggle(i.name)} /> },
+          { key: 'name', label: 'Interfaz', render: (i) => <><span className="sw" style={{ background: colors[i.name] }} />{i.name}</> },
+          { key: 'type', label: 'Tipo' }, { key: '_state', label: 'Estado', render: (i) => <><span className={'dot ' + (i.running === 'true' ? 'on' : 'down')} />{i._state}</> },
+          { key: '_rx', label: '▼ RX', render: (i) => <span className="rx">{bits(i._rx)}</span> },
+          { key: '_tx', label: '▲ TX', render: (i) => <span className="tx">{bits(i._tx)}</span> },
+          { key: '_prx', label: 'Pico ▼', render: (i) => bits(i._prx) }, { key: '_ptx', label: 'Pico ▲', render: (i) => bits(i._ptx) },
+        ]} />
     </div>
   );
 }
@@ -128,8 +154,7 @@ export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (
 
   const shown = useMemo(() => {
     const q = text.trim().toLowerCase();
-    return rows.filter((r) => !q || Object.values(r).some((v) => String(v).toLowerCase().includes(q)))
-      .sort((a, b) => b.rx + b.tx - (a.rx + a.tx));
+    return rows.filter((r) => !q || Object.values(r).some((v) => String(v).toLowerCase().includes(q)));
   }, [rows, text]);
 
   const block = async (ip: string) => {
@@ -152,14 +177,14 @@ export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (
         <div className="actions">{running ? <button className="danger" onClick={stop}>■ Parar</button> : <button className="primary" onClick={start} disabled={!iface}>▶ Iniciar</button>}
           <input placeholder="Filtrar resultados…" value={text} onChange={(e) => setText(e.target.value)} />
           <button onClick={() => onGoto('/firewall/fw-filter')}>Ir a reglas</button></div></div>
-      <div className="tablewrap"><table>
-        <thead><tr><th>Origen</th><th>Destino</th><th>Proto</th><th>Puertos</th><th>RX</th><th>TX</th><th /></tr></thead>
-        <tbody>{shown.slice(0, 200).map((r, i) => (
-          <tr key={i}><td>{r.src}</td><td>{r.dst}</td><td>{r.proto}</td><td>{r.sport ?? ''}{r.sport && r.dport ? ' → ' : ''}{r.dport ?? ''}</td>
-            <td>{fmtBits(r.rx)}</td><td>{fmtBits(r.tx)}</td>
-            <td>{!readOnlyApp && r.src && <><button onClick={() => block(r.src)} title="Bloquear origen">Bloq. origen</button><button onClick={() => block(r.dst)} title="Bloquear destino">Bloq. destino</button></>}</td></tr>))}
-          {shown.length === 0 && <tr><td colSpan={7} className="muted">{running ? 'Esperando datos…' : 'Pulsa Iniciar'}</td></tr>}</tbody>
-      </table></div>
+      <DataTable rows={shown.slice(0, 200)} initial={{ key: '_tot', dir: -1 }} empty={running ? 'Esperando datos…' : 'Pulsa Iniciar'}
+        columns={[
+          { key: 'src', label: 'Origen' }, { key: 'dst', label: 'Destino' }, { key: 'proto', label: 'Proto' },
+          { key: 'dport', label: 'Puertos', render: (r) => <>{r.sport ?? ''}{r.sport && r.dport ? ' → ' : ''}{r.dport ?? ''}</> },
+          { key: 'rx', label: 'RX', render: (r) => fmtBits(r.rx) }, { key: 'tx', label: 'TX', render: (r) => fmtBits(r.tx) },
+          { key: '_tot', label: 'Total', get: (r) => r.rx + r.tx, render: (r) => fmtBits(r.rx + r.tx) },
+          { key: '_a', label: '', sortable: false, render: (r) => (!readOnlyApp && r.src ? <><button onClick={() => block(r.src)} title="Bloquear origen">Bloq. origen</button><button onClick={() => block(r.dst)} title="Bloquear destino">Bloq. destino</button></> : null) },
+        ]} />
     </div>
   );
 }
