@@ -16,6 +16,7 @@ services:
       APP_PASS: ${APP_PASS}
       APP_READONLY: ${APP_READONLY:-false}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      ABUSEIPDB_KEY: ${ABUSEIPDB_KEY:-}
     volumes:
       - mikrotik-data:/data
 volumes:

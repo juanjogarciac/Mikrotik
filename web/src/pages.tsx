@@ -4,6 +4,7 @@ import { DataTable } from './sort';
 import { PALETTE, TrafficChart, type Dir, type Point } from './TrafficChart';
 import { IfName, IpName, ifText, setIfAlias, useIfAliases } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
+import { IpListButtons, IpStatusBadge, useIpLists } from './iplists';
 
 /** Botón para poner / quitar el alias de una interfaz (se guarda en la app, no en el router). */
 function AliasButton({ name, aliases }: { name: string; aliases: Record<string, string> }) {
@@ -171,6 +172,7 @@ function summarize(seen: Map<string, TorchRow & { peak: number }>, n = 25): IpSu
 function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<typeof useHosts>['byIp'] }) {
   const pub = useMemo(() => rows.map((r) => r.ip).filter((ip) => !isPrivateIp(ip) && !byIp.has(ip)), [rows, byIp]);
   const info = useIpInfo(pub);
+  const lists = useIpLists();
   const data = rows.map((r) => {
     const g = info.get(r.ip);
     const local = isPrivateIp(r.ip) || byIp.has(r.ip);
@@ -193,7 +195,9 @@ function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<type
           { key: 'bits', label: 'Tráfico (suma de picos)', render: (r) => fmtBits(r.bits) },
           { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP' },
           { key: '_org', label: 'Organización', render: (r) => <>{r._org}{r._asn ? <span className="muted small"> AS{r._asn}</span> : null}</> },
-        ]} />
+          { key: '_st', label: 'Estado', get: (r) => lists.entries[r.ip]?.status ?? '', render: (r) => <IpStatusBadge ip={r.ip} lists={lists} /> },
+          { key: '_a', label: '', sortable: false, render: (r) => <IpListButtons ip={r.ip} lists={lists} /> },
+        ]} rowClass={(r) => (lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')} />
     </div>
   );
 }

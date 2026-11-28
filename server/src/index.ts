@@ -12,6 +12,7 @@ import { wsRoutes } from './routes/ws.js';
 import { captureRoutes } from './routes/capture.js';
 import { lookupRoutes } from './routes/lookup.js';
 import { aliasRoutes } from './routes/aliases.js';
+import { ipListRoutes } from './routes/iplists.js';
 import { router } from './routeros/client.js';
 
 assertConfig();
@@ -43,6 +44,7 @@ await app.register(wsRoutes);
 await app.register(captureRoutes);
 await app.register(lookupRoutes);
 await app.register(aliasRoutes);
+await app.register(ipListRoutes);
 
 const webDir = resolve(process.env.WEB_DIR ?? '../web/dist');
 if (existsSync(webDir)) {
