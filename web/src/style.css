@@ -81,3 +81,4 @@ button.icon:hover { opacity:1; filter:none; } button.icon.on-ok { filter:none; o
 .badge.st-trusted { color:#7ee787; border-color:var(--ok); } .badge.st-untrusted { color:#e3b341; border-color:#9e6a03; } .badge.st-dangerous { color:#fff; background:var(--bad); border-color:var(--bad); }
 a.abuse { font-size:12px; } a.abuse.bad { color:var(--bad); font-weight:600; } a.abuse.ok { color:var(--mut); }
 tr.st-row-dangerous td { background:rgba(248,81,73,.10); } tr.st-row-trusted td { background:rgba(63,185,80,.05); }
+a.abuse.warn { color:#e3b341; }

@@ -44,6 +44,37 @@ export async function checkAbuse(ip: string) {
   return r;
 }
 
+/** Consulta automática en AbuseIPDB de las IPs dadas (el servidor encola, cachea 24 h y limita el cupo diario). */
+export function useAbuse(ips: string[]) {
+  const key = ips.join(',');
+  useEffect(() => {
+    if (!ips.length) return;
+    let dead = false; let timer: ReturnType<typeof setTimeout> | undefined; let tries = 0;
+    const run = async () => {
+      try {
+        const r = await api<{ results: Record<string, Abuse>; pending: number; entries: Record<string, Entry>; enabled: boolean }>(
+          '/api/iplists/abuse-batch', { method: 'POST', body: { ips } });
+        if (dead) return;
+        state.entries = r.entries; state.abuseEnabled = r.enabled;
+        for (const [ip, a] of Object.entries(r.results)) if (!r.entries[ip]) state.checks[ip] = a;
+        notify();
+        if (r.pending && ++tries < 60) timer = setTimeout(run, 2500);
+      } catch { /* sin servicio */ }
+    };
+    run();
+    return () => { dead = true; if (timer) clearTimeout(timer); };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** % de Abuse Confidence Score con enlace a la ficha de AbuseIPDB. */
+export function AbuseScore({ ip, lists, pending }: { ip: string; lists: State; pending?: boolean }) {
+  const ab = lists.entries[ip]?.abuse ?? lists.checks[ip];
+  if (!ab) return pending && lists.abuseEnabled ? <span className="muted">…</span> : null;
+  return <a href={abuseUrl(ip)} target="_blank" rel="noreferrer" className={'abuse ' + (ab.score >= lists.threshold ? 'bad' : ab.score > 0 ? 'warn' : 'ok')}
+    title={`AbuseIPDB: ${ab.score}% · ${ab.reports} reportes${ab.usage ? ' · ' + ab.usage : ''}${ab.domain ? ' · ' + ab.domain : ''} · comprobado ${new Date(ab.checkedAt).toLocaleString()}`}>
+    {ab.score}%{ab.reports ? <span className="muted small"> · {ab.reports} rep.</span> : null}</a>;
+}
+
 /** Botones por IP: confiar, desconfiar e investigar en AbuseIPDB. */
 export function IpListButtons({ ip, lists }: { ip: string; lists: State }) {
   const [busy, setBusy] = useState(false);
@@ -65,13 +96,13 @@ export function IpListButtons({ ip, lists }: { ip: string; lists: State }) {
 }
 
 /** Estado de la IP en las listas + puntuación de AbuseIPDB. */
-export function IpStatusBadge({ ip, lists, showStatus = true }: { ip: string; lists: State; showStatus?: boolean }) {
+export function IpStatusBadge({ ip, lists, showStatus = true, showScore = true }: { ip: string; lists: State; showStatus?: boolean; showScore?: boolean }) {
   const e = lists.entries[ip];
   const ab = e?.abuse ?? lists.checks[ip];
   return (
     <span className="nowrap">
       {e && showStatus && <span className={`badge st-${e.status}`}>{STATUS_LABEL[e.status]}</span>}
-      {ab && <a href={abuseUrl(ip)} target="_blank" rel="noreferrer" className={'abuse ' + (ab.score >= lists.threshold ? 'bad' : 'ok')}
+      {ab && showScore && <a href={abuseUrl(ip)} target="_blank" rel="noreferrer" className={'abuse ' + (ab.score >= lists.threshold ? 'bad' : 'ok')}
         title={`AbuseIPDB: ${ab.score}% · ${ab.reports} reportes${ab.usage ? ' · ' + ab.usage : ''} · comprobado ${new Date(ab.checkedAt).toLocaleString()}`}>
         {ab.score}%{ab.reports ? ` · ${ab.reports} rep.` : ''}</a>}
     </span>
@@ -91,6 +122,7 @@ export function ListsPage() {
   const count = (s: Status) => all.filter(([, e]) => e.status === s).length;
   const rows = useMemo(() => all.filter(([, e]) => e.status === tab).map(([ip, e]) => ({ ip, ...e })), [lists, tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const info = useIpInfo(rows.map((r) => r.ip));
+  useAbuse(useMemo(() => rows.map((r) => r.ip), [rows]));
 
   const addIp = async () => {
     const ip = add.trim();
@@ -114,7 +146,7 @@ export function ListsPage() {
           <span className="spacer" />
           <span className="muted small">
             {lists.abuseEnabled
-              ? `🔍 consulta AbuseIPDB; con puntuación ≥ ${lists.threshold}% la IP pasa a «Peligrosa».`
+              ? `Las IPs públicas se consultan solas en AbuseIPDB (caché 24 h); con puntuación ≥ ${lists.threshold}% pasan a «Peligrosa». 🔍 fuerza la consulta.`
               : '🔍 abre la ficha en abuseipdb.com. Para comprobarlo automáticamente y marcar peligrosas, configura ABUSEIPDB_KEY.'}
           </span>
         </div>
@@ -126,7 +158,7 @@ export function ListsPage() {
             const g = info.get(r.ip);
             return g?.private ? 'red local' : g?.country ? `${g.flag ?? ''} ${g.country} · ${g.isp || g.org || ''}` : '';
           } },
-          { key: '_score', label: 'AbuseIPDB', get: (r) => r.abuse?.score, render: (r) => <IpStatusBadge ip={r.ip} lists={lists} showStatus={false} /> },
+          { key: '_score', label: 'AbuseIPDB', get: (r) => r.abuse?.score, render: (r) => <AbuseScore ip={r.ip} lists={lists} pending /> },
           { key: 'at', label: 'Añadida', render: (r) => new Date(r.at).toLocaleString() },
           { key: '_a', label: '', sortable: false, render: (r) => <span className="nowrap">
             <IpListButtons ip={r.ip} lists={lists} />

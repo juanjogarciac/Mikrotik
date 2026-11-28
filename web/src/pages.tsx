@@ -4,7 +4,7 @@ import { DataTable } from './sort';
 import { PALETTE, TrafficChart, type Dir, type Point } from './TrafficChart';
 import { IfName, IpName, ifText, setIfAlias, useIfAliases } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
-import { IpListButtons, IpStatusBadge, useIpLists } from './iplists';
+import { AbuseScore, IpListButtons, IpStatusBadge, useAbuse, useIpLists } from './iplists';
 
 /** Botón para poner / quitar el alias de una interfaz (se guarda en la app, no en el router). */
 function AliasButton({ name, aliases }: { name: string; aliases: Record<string, string> }) {
@@ -173,6 +173,7 @@ function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<type
   const pub = useMemo(() => rows.map((r) => r.ip).filter((ip) => !isPrivateIp(ip) && !byIp.has(ip)), [rows, byIp]);
   const info = useIpInfo(pub);
   const lists = useIpLists();
+  useAbuse(pub);
   const data = rows.map((r) => {
     const g = info.get(r.ip);
     const local = isPrivateIp(r.ip) || byIp.has(r.ip);
@@ -186,7 +187,7 @@ function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<type
     <div className="card">
       <h3 style={{ marginTop: 0 }}>IPs con más conexiones</h3>
       <div className="muted small" style={{ marginBottom: 8 }}>
-        Conexiones distintas (origen, destino, protocolo y puertos) vistas mientras Torch estaba en marcha. País, ISP y organización desde ipwho.is (solo IPs públicas).
+        Conexiones distintas (origen, destino, protocolo y puertos) vistas mientras Torch estaba en marcha. País, ISP y organización desde ipwho.is; Abuse Confidence Score desde AbuseIPDB (solo IPs públicas).
       </div>
       <DataTable rows={data} rowKey={(r) => r.ip} initial={{ key: 'conns', dir: -1 }} empty="Sin datos"
         columns={[
@@ -195,7 +196,8 @@ function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<type
           { key: 'bits', label: 'Tráfico (suma de picos)', render: (r) => fmtBits(r.bits) },
           { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP' },
           { key: '_org', label: 'Organización', render: (r) => <>{r._org}{r._asn ? <span className="muted small"> AS{r._asn}</span> : null}</> },
-          { key: '_st', label: 'Estado', get: (r) => lists.entries[r.ip]?.status ?? '', render: (r) => <IpStatusBadge ip={r.ip} lists={lists} /> },
+          { key: '_abuse', label: 'Abuse score', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score, render: (r) => (pub.includes(r.ip) ? <AbuseScore ip={r.ip} lists={lists} pending /> : null) },
+          { key: '_st', label: 'Estado', get: (r) => lists.entries[r.ip]?.status ?? '', render: (r) => <IpStatusBadge ip={r.ip} lists={lists} showScore={false} /> },
           { key: '_a', label: '', sortable: false, render: (r) => <IpListButtons ip={r.ip} lists={lists} /> },
         ]} rowClass={(r) => (lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')} />
     </div>
