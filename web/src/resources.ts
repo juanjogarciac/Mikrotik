@@ -20,7 +20,7 @@ export interface ResourceDef {
 const fwCols = ['chain', 'action', 'protocol', 'src-address', 'src-address-list', 'dst-address', 'dst-address-list', 'dst-port', 'in-interface', 'out-interface', 'connection-state', 'comment'];
 
 export const RESOURCES: ResourceDef[] = [
-  { key: 'fw-filter', group: 'Firewall', title: 'Filter', firewall: true, readOnly: true, columns: fwCols },
+  { key: 'fw-filter', group: 'Firewall', title: 'FW rules', firewall: true, readOnly: true, columns: fwCols },
   { key: 'fw-nat', group: 'Firewall', title: 'NAT', firewall: true, readOnly: true, columns: ['chain', 'action', 'protocol', 'src-address', 'dst-address', 'dst-port', 'in-interface', 'out-interface', 'to-addresses', 'to-ports', 'comment'] },
   { key: 'fw-mangle', group: 'Firewall', title: 'Mangle', firewall: true, readOnly: true, columns: ['chain', 'action', 'protocol', 'src-address', 'dst-address', 'dst-port', 'in-interface', 'out-interface', 'new-connection-mark', 'new-packet-mark', 'new-routing-mark', 'comment'] },
   { key: 'fw-raw', group: 'Firewall', title: 'Raw', firewall: true, readOnly: true, columns: ['chain', 'action', 'protocol', 'src-address', 'src-address-list', 'dst-address', 'dst-address-list', 'dst-port', 'in-interface', 'comment'] },
@@ -31,8 +31,8 @@ export const RESOURCES: ResourceDef[] = [
   },
   {
     key: 'connections', group: 'Firewall', title: 'Conexiones', readOnly: true, canRemove: true, refresh: 5000,
-    columns: ['protocol', 'src-address', '_srcinfo', 'dst-address', 'reply-src-address', 'tcp-state', 'timeout'],
-    labels: { _srcinfo: 'Info del origen' }, enrich: { ip: 'src-address' },
+    columns: ['_dir', 'protocol', 'src-address', '_srcinfo', 'dst-address', 'reply-src-address', 'tcp-state', 'timeout'],
+    labels: { _srcinfo: 'Info del origen', _dir: 'Sentido' }, enrich: { ip: 'src-address' },
   },
 
   {
@@ -47,6 +47,7 @@ export const RESOURCES: ResourceDef[] = [
     key: 'wifi-clients', group: 'WiFi', title: 'Clientes WiFi', readOnly: true, refresh: 5000,
     columns: ['mac-address', '_host', '_vendor', 'interface', 'ssid', 'auth-type', 'band', 'signal'],
     labels: { _host: 'Equipo', _vendor: 'Fabricante' }, enrich: { mac: 'mac-address' },
+    grouping: { group: (r) => r._iface || r.interface || '(sin interfaz)' },
   },
 
   { key: 'log', group: 'Sistema', title: 'Logs', columns: ['time', 'topics', 'message'], readOnly: true, refresh: 5000 },

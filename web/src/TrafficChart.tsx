@@ -15,8 +15,8 @@ const niceMax = (v: number) => {
 };
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-export function TrafficChart({ points, series, colors, dir, windowSec, height = 340 }: {
-  points: Point[]; series: string[]; colors: Record<string, string>; dir: Dir; windowSec: number; height?: number;
+export function TrafficChart({ points, series, colors, labels = {}, dir, windowSec, height = 340 }: {
+  points: Point[]; series: string[]; colors: Record<string, string>; labels?: Record<string, string>; dir: Dir; windowSec: number; height?: number;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
@@ -97,7 +97,7 @@ export function TrafficChart({ points, series, colors, dir, windowSec, height = 
         <div className="ttip" style={{ [tipLeft ? 'right' : 'left']: tipLeft ? width - x(hp.t) + 12 : x(hp.t) + 12, top: 8 }}>
           <div className="muted small">{clock(hp.t)}</div>
           {tip.map(({ l, v }) => (
-            <div key={l.name + l.kind}><span className="sw" style={{ background: colors[l.name] }} />{l.name}{dir === 'both' ? (l.kind === 'rx' ? ' ▼' : ' ▲') : ''} <b>{fmtBits(v!)}</b></div>))}
+            <div key={l.name + l.kind}><span className="sw" style={{ background: colors[l.name] }} />{labels[l.name] ?? l.name}{dir === 'both' ? (l.kind === 'rx' ? ' ▼' : ' ▲') : ''} <b>{fmtBits(v!)}</b></div>))}
         </div>)}
       {series.length === 0 && <div className="empty-chart muted">Selecciona al menos una interfaz</div>}
     </div>

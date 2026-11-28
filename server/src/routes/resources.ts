@@ -14,6 +14,7 @@ export const RESOURCES: Record<string, Res> = {
   interfaces:       { path: '/interface', ro: true },
   'wifi-clients':   { path: '/interface/wifi/registration-table', ro: true },
   arp:              { path: '/ip/arp', ro: true },
+  'ip-address':     { path: '/ip/address', ro: true },
   'dhcp-lease':     { path: '/ip/dhcp-server/lease', toggle: true },
   // Firewall: solo lectura (ver reglas y contadores; la captura está en /api/capture)
   'fw-filter':      { path: '/ip/firewall/filter', ro: true },

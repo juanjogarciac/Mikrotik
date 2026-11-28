@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, list } from './api';
-import { normMac, stripPort, useHosts, useIpInfo, useMacInfo } from './lookup';
+import { isPrivateIp, normMac, stripPort, useHosts, useIpInfo, useMacInfo } from './lookup';
+import { IfName, IpName, ipAlias, ifText, useIfAliases } from './aliases';
 import type { ResourceDef } from './resources';
 import { Th, compare, sortRows, useSort } from './sort';
 
 const GROUP_PAGE = 200;
+const IF_COLS = new Set(['interface', 'in-interface', 'out-interface']);
+const IP_COLS = new Set(['src-address', 'dst-address', 'reply-src-address', 'reply-dst-address', 'address']);
 
 export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyApp: boolean }) {
   const [rows, setRows] = useState<any[]>([]);
@@ -33,7 +36,9 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
 
   // ---- enriquecimiento: equipo local, geolocalización de IP y fabricante de MAC ----
   const ipField = def.enrich?.ip, macField = def.enrich?.mac;
-  const hosts = useHosts(!!def.enrich);
+  const useIps = def.columns.some((c) => IP_COLS.has(c)) && def.key !== 'dhcp-lease';
+  const hosts = useHosts(!!def.enrich || useIps);
+  const ifAliases = useIfAliases();
   const unique = (xs: string[], n: number) => [...new Set(xs.filter(Boolean))].slice(0, n);
   const publicCandidates = useMemo(
     () => (ipField ? unique(rows.map((r) => stripPort(String(r[ipField] ?? ''))).filter((ip) => !hosts.byIp.has(ip)), 150) : []),
@@ -48,9 +53,17 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
   const macInfo = useMacInfo(macCandidates);
 
   const data = useMemo(() => {
-    if (!def.enrich) return rows;
     return rows.map((r) => {
       const o = { ...r };
+      // alias (interfaces y equipos del lease) también buscables con el filtro
+      if (r.interface) o._iface = ifText(ifAliases, r.interface);
+      if (useIps) o._aliases = def.columns.filter((c) => IP_COLS.has(c)).map((c) => ipAlias(hosts.byIp, r[c])).filter(Boolean).join(' ');
+      if (def.key === 'connections' && r['src-address']) {
+        const src = stripPort(String(r['src-address']));
+        const local = isPrivateIp(src) || hosts.byIp.has(src) || hosts.own.has(src);
+        o._dir = local ? 'saliente' : 'entrante';
+      }
+      if (!def.enrich) return o;
       if (macField && r[macField]) {
         const mac = normMac(r[macField]);
         o._host = hosts.byMac.get(mac)?.host ?? '';
@@ -59,7 +72,8 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
       if (ipField && r[ipField]) {
         const ip = stripPort(String(r[ipField]));
         const h = hosts.byIp.get(ip);
-        if (h) o._srcinfo = [h.host, h.mac, h.mac ? macInfo.get(h.mac)?.vendor : ''].filter(Boolean).join(' · ') || 'equipo local';
+        // la MAC solo se muestra traducida (fabricante); sin traducir no se enseña
+        if (h) o._srcinfo = [h.host, h.mac ? macInfo.get(h.mac)?.vendor : ''].filter(Boolean).join(' · ') || 'equipo local';
         else {
           const g = ipInfo.get(ip);
           if (g?.private) o._srcinfo = 'red privada';
@@ -72,7 +86,7 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
       return o;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, hosts, ipInfo.size, macInfo.size, def.enrich]);
+  }, [rows, hosts, ipInfo.size, macInfo.size, def.enrich, ifAliases, useIps]);
 
   const filtered = useMemo(() => {
     const f = filter.trim().toLowerCase();
@@ -127,11 +141,13 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
     const v = r[c];
     const t = v === undefined || v === '' ? '' : String(v);
     if (c === '_srcinfo' && r._map && t) return <a href={r._map} target="_blank" rel="noreferrer" title="Ver en el mapa">{t} ↗</a>;
+    if (t && IF_COLS.has(c)) return <IfName name={t} aliases={ifAliases} />;
+    if (t && useIps && IP_COLS.has(c)) return <IpName value={t} byIp={hosts.byIp} />;
     return t;
   };
 
   const renderRow = (r: any, i: number) => (
-    <tr key={r['.id'] ?? i} className={r.disabled === 'true' ? 'off' : ''}>
+    <tr key={r['.id'] ?? i} className={[r.disabled === 'true' ? 'off' : '', r._dir === 'entrante' ? 'dir-in' : r._dir === 'saliente' ? 'dir-out' : ''].join(' ')}>
       {def.columns.map((c) => <td key={c} title={String(r[c] ?? '')}>{cell(r, c)}</td>)}
       <td className="nowrap">
         {!readOnlyApp && def.toggle && r['.id'] && r.dynamic !== 'true' && (
@@ -158,6 +174,7 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
     <div>
       <div className="toolbar">
         <h2>{def.title}</h2>
+        {def.key === 'connections' && <span className="legend-dir"><span className="in">entrante</span><span className="out">saliente</span></span>}
         <input placeholder="Filtrar…" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <span className="muted">{filtered.length}/{rows.length}</span>
         {grouped && <><button onClick={() => setAll(true)}>Expandir todo</button><button onClick={() => setAll(false)}>Contraer todo</button></>}

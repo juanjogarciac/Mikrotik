@@ -2,6 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmtBits, fmtBytes, list } from './api';
 import type { ResourceDef } from './resources';
 import { DataTable, Th, sortRows, useSort } from './sort';
+import { IfName, IpName, useIfAliases } from './aliases';
+import { useHosts, type Host } from './lookup';
+
+const IF_COLS = new Set(['in-interface', 'out-interface']);
+const IP_COLS = new Set(['src-address', 'dst-address', 'to-addresses']);
 
 /** Reglas de firewall: solo lectura, contadores en vivo y captura de paquetes clasificados por regla. */
 
@@ -35,7 +40,6 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
   const [flash, setFlash] = useState<{ ids: Set<string>; n: number }>({ ids: new Set(), n: 0 });
   const [expanded, setExpanded] = useState<string | null>(null);
   const [status, setStatus] = useState<CapStatus>({ running: false });
-  const [saved, setSaved] = useState<any[]>([]);
   const [view, setView] = useState<string>('');           // '' | 'current' | id guardado
   const [viewData, setViewData] = useState<{ stats: CapStatus['stats']; rules: RuleMeta[] }>({ stats: {}, rules: [] });
   const [capErr, setCapErr] = useState('');
@@ -43,6 +47,8 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
   const prev = useRef(new Map<string, { p: number; b: number; t: number }>());
   const lastHit = useRef(new Map<string, number>());
   const { sort, toggle } = useSort();
+  const ifAliases = useIfAliases();
+  const hosts = useHosts(true);
 
   const load = useCallback(async () => {
     try {
@@ -76,9 +82,6 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
   // ---- captura ----
-  const loadSaved = useCallback(() => api<any[]>('/api/capture/list').then(setSaved).catch(() => {}), []);
-  useEffect(() => { loadSaved(); }, [loadSaved]);
-
   useEffect(() => {
     const poll = () => api<CapStatus>('/api/capture/status').then((s) => {
       setStatus(s);
@@ -104,15 +107,11 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
     try {
       await api('/api/capture/stop', { method: 'POST' });
       const s = await api<CapStatus>('/api/capture/status');
-      setStatus(s); await loadSaved();
-      if (s.id) setView(s.id);
+      setStatus(s);
+      if (s.id) setView(s.id); // se muestra la captura recién hecha
     } catch (e: any) { setCapErr(e.message); }
   };
-  const remove = async () => {
-    if (!view || view === 'current' || !confirm('¿Borrar esta captura guardada?')) return;
-    await api(`/api/capture/saved/${view}`, { method: 'DELETE' }).catch((e) => setCapErr(e.message));
-    setView(''); setViewData({ stats: {}, rules: [] }); loadSaved();
-  };
+  const close = () => { setView(''); setViewData({ stats: {}, rules: [] }); setExpanded(null); };
 
   const metaOf = useMemo(() => new Map(viewData.rules.map((r) => [r.key, r])), [viewData]);
   const keyOf = (r: any) => `${def.key}:${r['.id']}`;
@@ -130,6 +129,16 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
     if (f) r = r.filter((x) => Object.entries(x).some(([k, v]) => !k.startsWith('_') && String(v).toLowerCase().includes(f)));
     return sortRows(r, sort, (x, k) => x[k]);
   }, [data, filter, onlyActive, sort, view, now]);
+
+  // solo las columnas que tienen algún dato en esta tabla
+  const cols = useMemo(() => def.columns.filter((c) => rows.some((r) => r[c] !== undefined && r[c] !== '')), [rows, def.columns]);
+
+  const cell = (r: any, c: string) => {
+    const v = r[c] === undefined ? '' : String(r[c]);
+    if (v && IF_COLS.has(c)) return <IfName name={v} aliases={ifAliases} />;
+    if (v && IP_COLS.has(c)) return <IpName value={v} byIp={hosts.byIp} />;
+    return v;
+  };
 
   const label: Record<string, string> = { _n: '#', _packets: 'Paquetes', _bytes: 'Bytes', _pps: 'pkt/s', _bps: 'Tasa', _lastAt: 'Último golpe', _cap: 'En captura' };
   const viewing = view && viewData.stats ? view : '';
@@ -152,14 +161,7 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
             : <button className="primary" onClick={start}>● Capturar</button>}
           {status.running && <span className="rec-dot">● grabando {dur(now - (status.startedAt ?? now))} · {status.seen ?? 0} paquetes vistos · {status.classified ?? 0} clasificados · {status.rulesHit ?? 0} reglas activas</span>}
           <span className="spacer" />
-          <label className="inline">Ver captura
-            <select value={viewing} onChange={(e) => { setView(e.target.value); setExpanded(null); }}>
-              <option value="">— ninguna —</option>
-              {status.running && <option value="current">En curso</option>}
-              {saved.map((c) => <option key={c.id} value={c.id}>{new Date(c.startedAt).toLocaleString()} · {c.rulesHit} reglas · {c.classified} paq.</option>)}
-            </select>
-          </label>
-          {viewing && viewing !== 'current' && <button className="danger" onClick={remove} title="Borrar captura">Borrar</button>}
+          {viewing && viewing !== 'current' && <button onClick={close} title="Dejar de mostrar la captura">✕ Cerrar captura</button>}
         </div>
         <div className="muted small" style={{ marginTop: 8 }}>
           La captura es global (filter, NAT, mangle y raw a la vez) y no modifica ninguna regla: lee los contadores de cada regla cada segundo y clasifica
@@ -175,7 +177,7 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
         <table>
           <thead><tr>
             <Th k="_n" sort={sort} onSort={toggle}>#</Th>
-            {def.columns.map((c) => <Th key={c} k={c} sort={sort} onSort={toggle}>{c}</Th>)}
+            {cols.map((c) => <Th key={c} k={c} sort={sort} onSort={toggle}>{c}</Th>)}
             {['_packets', '_bytes', '_pps', '_bps', '_lastAt'].map((c) => <Th key={c} k={c} sort={sort} onSort={toggle}>{label[c]}</Th>)}
             {viewing && <Th k="_cap" sort={sort} onSort={toggle}>{label._cap}</Th>}
           </tr></thead>
@@ -187,9 +189,9 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
               const cls = [r.disabled === 'true' ? 'off' : '', flash.ids.has(r['.id']) ? (flash.n % 2 ? 'hitA' : 'hitB') : '', 'clickable'].join(' ');
               return (
                 <RuleRow key={r['.id']} cls={cls} onClick={() => setExpanded(expanded === k ? null : k)} open={expanded === k}
-                  detail={<RuleDetail rule={r} ruleKey={k} view={viewing} running={status.running} meta={metaOf.get(k)} />}>
+                  detail={<RuleDetail rule={r} ruleKey={k} view={viewing} running={status.running} meta={metaOf.get(k)} ifAliases={ifAliases} byIp={hosts.byIp} />}>
                   <td className="muted">{r._n}</td>
-                  {def.columns.map((c) => <td key={c} title={String(r[c] ?? '')} className={c === 'action' ? `act-${r[c]}` : ''}>{r[c] === undefined ? '' : String(r[c])}</td>)}
+                  {cols.map((c) => <td key={c} title={String(r[c] ?? '')} className={c === 'action' ? `act-${r[c]}` : ''}>{cell(r, c)}</td>)}
                   <td>{r._packets.toLocaleString()}</td>
                   <td>{fmtBytes(r._bytes)}</td>
                   <td>{live && <span className="live">●</span>} {r._pps >= 1 ? r._pps.toFixed(0) : r._pps > 0 ? r._pps.toFixed(2) : ''}</td>
@@ -213,7 +215,9 @@ function RuleRow({ cls, onClick, open, detail, children }: { cls: string; onClic
   </>;
 }
 
-function RuleDetail({ rule, ruleKey, view, running, meta }: { rule: any; ruleKey: string; view: string; running: boolean; meta?: RuleMeta }) {
+function RuleDetail({ rule, ruleKey, view, running, meta, ifAliases, byIp }: {
+  rule: any; ruleKey: string; view: string; running: boolean; meta?: RuleMeta; ifAliases: Record<string, string>; byIp: Map<string, Host>;
+}) {
   const [pk, setPk] = useState<Pkt[] | null>(null);
   useEffect(() => {
     if (!view) { setPk(null); return; }
@@ -228,22 +232,23 @@ function RuleDetail({ rule, ruleKey, view, running, meta }: { rule: any; ruleKey
   return (
     <div className="rule-detail">
       <div className="kv">{props.map(([k, v]) => <span key={k} className="kvp"><span className="muted">{k}</span> {String(v)}</span>)}</div>
-      {!view && <div className="muted small" style={{ marginTop: 8 }}>Pulsa «Capturar» (o elige una captura guardada) para ver los paquetes que ha ejecutado esta regla.</div>}
+      {!view && <div className="muted small" style={{ marginTop: 8 }}>Pulsa «Capturar» para ver los paquetes que ha ejecutado esta regla.</div>}
       {view && pk && (
         <div style={{ marginTop: 10 }}>
           {pk.length === 0
             ? <div className="muted small">Sin paquetes clasificados para esta regla en la captura{meta?.partial ? ' (la regla tiene criterios no evaluables, puede que el sniffer no vea su tráfico)' : ''}.</div>
             : <>
               <div className="tops">
-                {([['Orígenes', top(pk, (p) => p.src)], ['Destinos', top(pk, (p) => p.dst)], ['Puertos destino', top(pk, (p) => (p.dport !== undefined ? `${p.proto}/${p.dport}` : p.proto))], ['Interfaces', top(pk, (p) => `${p.iface} ${p.dir}`)]] as [string, [string, number][]][])
-                  .map(([t, xs]) => <div key={t}><div className="muted small">{t}</div>{xs.map(([k, n]) => <div key={k} className="small">{k} <b>{n}</b></div>)}</div>)}
+                {([['Orígenes', top(pk, (p) => p.src), 'ip'], ['Destinos', top(pk, (p) => p.dst), 'ip'], ['Puertos destino', top(pk, (p) => (p.dport !== undefined ? `${p.proto}/${p.dport}` : p.proto)), ''], ['Interfaces', top(pk, (p) => p.iface), 'if']] as [string, [string, number][], string][])
+                  .map(([t, xs, kind]) => <div key={t}><div className="muted small">{t}</div>{xs.map(([k, n]) => <div key={k} className="small">
+                    {kind === 'ip' ? <IpName value={k} byIp={byIp} /> : kind === 'if' ? <IfName name={k} aliases={ifAliases} /> : k} <b>{n}</b></div>)}</div>)}
               </div>
               <DataTable<Pkt> rows={pk} initial={{ key: 't', dir: -1 }} limit={200} rowKey={(_r, i) => i} empty="Sin paquetes"
                 columns={[
                   { key: 't', label: 'Hora', render: (p) => new Date(p.t).toLocaleTimeString() },
-                  { key: 'iface', label: 'Interfaz' }, { key: 'dir', label: 'Dir' },
-                  { key: 'src', label: 'Origen', get: (p) => p.src, render: (p) => hostport(p.src, p.sport) },
-                  { key: 'dst', label: 'Destino', get: (p) => p.dst, render: (p) => hostport(p.dst, p.dport) },
+                  { key: 'iface', label: 'Interfaz', render: (p) => <IfName name={p.iface} aliases={ifAliases} /> }, { key: 'dir', label: 'Dir' },
+                  { key: 'src', label: 'Origen', get: (p) => p.src, render: (p) => <IpName value={p.src} byIp={byIp}>{hostport(p.src, p.sport)}</IpName> },
+                  { key: 'dst', label: 'Destino', get: (p) => p.dst, render: (p) => <IpName value={p.dst} byIp={byIp}>{hostport(p.dst, p.dport)}</IpName> },
                   { key: 'proto', label: 'Proto' }, { key: 'size', label: 'Tamaño' },
                 ]} />
             </>}

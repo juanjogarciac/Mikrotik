@@ -4,7 +4,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const res = await fetch(path, {
     method: opts.method ?? 'GET',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'mikrotik-app' },
+    // Content-Type solo si hay cuerpo: Fastify rechaza JSON vacío ("Body cannot be empty…")
+    headers: opts.body === undefined ? { 'X-Requested-With': 'mikrotik-app' } : { 'Content-Type': 'application/json', 'X-Requested-With': 'mikrotik-app' },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   const data = await res.json().catch(() => ({}));

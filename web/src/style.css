@@ -66,3 +66,10 @@ tr.detail td { background:#0d1117; white-space:normal; max-width:none; padding:1
 .tops { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:10px; }
 .capture .rec-dot { color:var(--bad); font-weight:600; } button.rec { animation:pulse 1.4s infinite; }
 @keyframes pulse { 50% { opacity:.6; } }
+
+/* ---- conexiones: sentido ---- */
+tr.dir-in td { background:rgba(248,81,73,.07); } tr.dir-out td { background:rgba(63,185,80,.07); }
+tr.dir-in:hover td { background:rgba(248,81,73,.14); } tr.dir-out:hover td { background:rgba(63,185,80,.14); }
+.legend-dir { display:inline-flex; gap:10px; font-size:12px; } .legend-dir span { padding:1px 8px; border-radius:4px; }
+.legend-dir .in { background:rgba(248,81,73,.18); } .legend-dir .out { background:rgba(63,185,80,.18); }
+.alias-btn { padding:1px 6px; font-size:11px; opacity:.6; } .alias-btn:hover { opacity:1; }
