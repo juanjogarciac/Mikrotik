@@ -142,7 +142,8 @@ export function analyze(j: any, abuse: Map<string, number>, own: Set<string> = n
       if (proto === 'icmp') inc(icmpIn, p.src);
     }
     // saliente hacia Internet
-    if (isLocal(p.src) && isPublic(p.dst)) {
+    // saliente: solo equipos reales de la LAN (la IP WAN del router es la misma conexión tras el NAT)
+    if (isLocalIp(p.src) && !own.has(p.src) && isPublic(p.dst)) {
       (fanout.get(p.src) ?? fanout.set(p.src, new Set()).get(p.src)!).add(p.dst);
       if (p.dport !== undefined) (fanoutPorts.get(p.src) ?? fanoutPorts.set(p.src, new Set()).get(p.src)!).add(p.dport);
       inc(upload, `${p.src}|${p.dst}`, p.size);
