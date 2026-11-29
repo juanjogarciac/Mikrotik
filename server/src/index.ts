@@ -16,6 +16,7 @@ import { ipListRoutes } from './routes/iplists.js';
 import { portScanRoutes } from './routes/portscan.js';
 import { banRoutes } from './routes/ban.js';
 import { dropRoutes } from './routes/drops.js';
+import { investigateRoutes } from './routes/investigate.js';
 import { analysisRoutes } from './routes/analysis.js';
 import { router } from './routeros/client.js';
 
@@ -52,6 +53,7 @@ await app.register(ipListRoutes);
 await app.register(portScanRoutes);
 await app.register(banRoutes);
 await app.register(dropRoutes);
+await app.register(investigateRoutes);
 await app.register(analysisRoutes);
 
 const webDir = resolve(process.env.WEB_DIR ?? '../web/dist');

@@ -18,6 +18,8 @@ interface Row {
   ip: string; dir: 'in' | 'out'; rule: string; ruleComment: string; prefix: string;
   count: number; first: string; last: string; protos: Record<string, number>; ports: Record<string, number>; peers: Record<string, number>; iface?: string;
   ifaces?: Record<string, number>; srcPorts?: Record<string, number>; events?: Ev[];
+  /** descartado a mano (falso positivo): se sigue registrando pero se oculta por defecto */
+  dismissed?: number;
 }
 /** Una línea del log ya desglosada. */
 interface Ev {
@@ -242,6 +244,17 @@ export async function dropRoutes(app: FastifyInstance) {
       if (raw[0]) ruleProps = Object.fromEntries(Object.entries(raw[0]).filter(([k]) => k !== '.id').map(([k, v]) => [k, String(v)]));
     } catch { /* sin regla */ }
     return { row: { ...r, events: undefined, purpose: purpose(r) }, events, ruleProps, logErr, maxEvents: MAX_EVENTS };
+  });
+
+  // Descartar / recuperar un bloqueo (IP + regla)
+  app.post<{ Body: { ip?: string; rule?: string; dismissed?: boolean } }>('/api/drops/dismiss', async (req) => {
+    if (config.app.readOnly) throw Object.assign(new Error('La app está en modo solo lectura'), { statusCode: 403 });
+    const r = rows.get(`${req.body?.ip}|${req.body?.rule}`);
+    if (!r) throw Object.assign(new Error('No encontrado'), { statusCode: 404 });
+    if (req.body?.dismissed === false) delete r.dismissed; else r.dismissed = Date.now();
+    dirty = true; await save();
+    audit(req, req.body?.dismissed === false ? 'undismiss' : 'dismiss', 'drops', { ip: r.ip, rule: r.rule });
+    return { ok: true, dismissed: r.dismissed ?? null };
   });
 
   // Activa log=yes en todas las reglas drop de raw y asigna un log-prefix único donde falte o esté repetido
