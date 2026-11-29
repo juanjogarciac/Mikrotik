@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { config } from '../config.js';
 import { readSaved } from './capture.js';
 import { SERVICES } from './portscan.js';
+import { router } from '../routeros/client.js';
 
 /**
  * Pre-análisis de una captura guardada: estadísticas + hallazgos de seguridad con sugerencias.
@@ -18,8 +19,8 @@ interface Finding { sev: Sev; title: string; detail: string; evidence: string[];
 
 const PRIVATE = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
 const MULTI = /^(22[4-9]|23\d|255)\./;
-const isLocal = (ip: string) => PRIVATE.test(ip);
-const isPublic = (ip: string) => !PRIVATE.test(ip) && !MULTI.test(ip) && !ip.startsWith('0.');
+const isLocalIp = (ip: string) => PRIVATE.test(ip);
+const isPublicIp = (ip: string) => !PRIVATE.test(ip) && !MULTI.test(ip) && !ip.startsWith('0.');
 const svc = (proto: string, port?: number) => (port === undefined ? proto : `${proto}/${port}${SERVICES[port] ? ` (${SERVICES[port]})` : ''}`);
 const inc = <K>(m: Map<K, number>, k: K, v = 1) => m.set(k, (m.get(k) ?? 0) + v);
 const top = <K>(m: Map<K, number>, n = 10) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n);
@@ -60,11 +61,27 @@ async function abuseScores(): Promise<Map<string, number>> {
   return out;
 }
 
-export function analyze(j: any, abuse: Map<string, number>) {
+// Túneles y acceso remoto: publican o controlan equipos de la LAN saltándose el firewall del router
+const TUNNELS: Record<string, [Sev, string, string]> = {
+  'udp/7844': ['media', 'Cloudflare Tunnel (cloudflared)', 'Publica servicios internos en Internet sin abrir puertos: el firewall del router no ve ni filtra quién entra por el túnel.'],
+  'tcp/7844': ['media', 'Cloudflare Tunnel (cloudflared)', 'Publica servicios internos en Internet sin abrir puertos: el firewall del router no ve ni filtra quién entra por el túnel.'],
+  'udp/41641': ['baja', 'Tailscale', 'VPN mesh: da acceso remoto a la LAN fuera del control del router.'],
+  'tcp/5938': ['media', 'TeamViewer', 'Control remoto del equipo desde Internet. Vector habitual de estafas de «soporte técnico».'],
+  'tcp/6568': ['media', 'AnyDesk', 'Control remoto del equipo desde Internet. Vector habitual de estafas de «soporte técnico».'],
+  'tcp/7070': ['baja', 'AnyDesk (relay)', 'Control remoto del equipo desde Internet.'],
+  'tcp/1194': ['baja', 'OpenVPN', 'Túnel VPN saliente: el tráfico dentro no lo inspecciona el router.'], 'udp/1194': ['baja', 'OpenVPN', 'Túnel VPN saliente: el tráfico dentro no lo inspecciona el router.'],
+  'tcp/9001': ['media', 'Tor (ORPort)', 'Conexión a la red Tor: anonimización; también usada por malware para su C2.'],
+  'tcp/9050': ['media', 'Tor (SOCKS)', 'Proxy de Tor.'],
+  'tcp/22': ['baja', 'SSH saliente', 'Sesiones SSH hacia Internet: legítimo para administradores, pero también permite túneles (-R/-D) que saltan el firewall.'],
+};
+
+export function analyze(j: any, abuse: Map<string, number>, own: Set<string> = new Set()) {
   const rules: RuleMeta[] = j.rules ?? [];
   const stats: Record<string, { hits: number; matched: number }> = j.stats ?? {};
   const meta = j.meta ?? {};
-  const ruleOf = new Map(rules.map((r) => [r.key, r]));
+  // las IPs del propio router (incluida la pública de la WAN) cuentan como «nuestras»
+  const isLocal = (ip: string) => isLocalIp(ip) || own.has(ip);
+  const isPublic = (ip: string) => isPublicIp(ip) && !own.has(ip);
 
   // Paquetes: muestra completa si existe (capturas nuevas) o unión de los clasificados (capturas antiguas)
   let pkts: Pkt[] = j.all ?? [];
@@ -97,6 +114,7 @@ export function analyze(j: any, abuse: Map<string, number>) {
   const clear = new Map<string, Map<string, number>>(); // "puerto" -> local->paquetes
   const badPeers = new Map<string, { score: number; locals: Set<string>; pkts: number }>();
   const icmpIn = new Map<string, number>();
+  const tunnels = new Map<string, Map<string, number>>(); // 'udp/7844' -> local -> paquetes
   let bcast = 0; let mdns = 0; let ssdp = 0; let quic = 0; let dot = 0;
 
   for (const p of pkts) {
@@ -116,7 +134,7 @@ export function analyze(j: any, abuse: Map<string, number>) {
     if (p.dport === 853) dot++;
 
     // entrante desde Internet
-    if (isPublic(p.src) && !isPublic(p.dst) || (isPublic(p.src) && p.dir === 'rx' && p.dport !== undefined && p.dport < 49152 && SENSITIVE[p.dport])) {
+    if (isPublic(p.src) && isLocal(p.dst) && !(p.sport !== undefined && SERVICES[p.sport] && (p.dport ?? 0) > 1024)) {
       if (p.dport !== undefined && (proto === 'tcp' || proto === 'udp')) {
         (inboundPorts.get(p.src) ?? inboundPorts.set(p.src, new Set()).get(p.src)!).add(p.dport);
         (inboundTargets.get(p.src) ?? inboundTargets.set(p.src, new Set()).get(p.src)!).add(p.dst);
@@ -129,6 +147,8 @@ export function analyze(j: any, abuse: Map<string, number>) {
       if (p.dport !== undefined) (fanoutPorts.get(p.src) ?? fanoutPorts.set(p.src, new Set()).get(p.src)!).add(p.dport);
       inc(upload, `${p.src}|${p.dst}`, p.size);
       if (p.dport === 53) { const m = dnsOut.get(p.src) ?? dnsOut.set(p.src, new Map()).get(p.src)!; inc(m, p.dst); }
+      const tk = `${proto}/${p.dport}`;
+      if (TUNNELS[tk]) { const m = tunnels.get(tk) ?? tunnels.set(tk, new Map()).get(tk)!; inc(m, p.src); }
       if (p.dport !== undefined && CLEARTEXT_OUT[p.dport]) { const m = clear.get(String(p.dport)) ?? clear.set(String(p.dport), new Map()).get(String(p.dport))!; inc(m, p.src); }
     }
     for (const [ext, loc] of [[p.dst, p.src], [p.src, p.dst]]) {
@@ -202,6 +222,18 @@ export function analyze(j: any, abuse: Map<string, number>) {
       evidence: top(m, 6).map(([h, n]) => `${h}: ${n} paquetes`),
       suggestion: Number(port) === 445 || Number(port) === 139 ? 'Bloquea SMB/NetBIOS saliente en el firewall: nunca debe salir de la LAN.' : 'Sustitúyelo por la versión cifrada (SFTP/SSH/IMAPS/SMTPS/VPN) o bloquéalo si no es necesario.',
       commands: Number(port) === 445 || Number(port) === 139 ? ['/ip firewall filter add chain=forward protocol=tcp dst-port=139,445 out-interface-list=WAN action=drop comment="Bloquear SMB a Internet" place-before=0'] : undefined,
+    });
+  }
+
+  // 4b) túneles / acceso remoto
+  for (const [k, m] of tunnels) {
+    const [sev, name, why] = TUNNELS[k];
+    F.push({
+      sev, title: `${name} activo en ${[...m.keys()].slice(0, 3).join(', ')}`, detail: why,
+      evidence: top(m, 6).map(([h, n]) => `${h} → ${k}: ${n} paquetes`),
+      suggestion: name.startsWith('Cloudflare')
+        ? 'Confirma que ese equipo debe publicar servicios (p. ej. tu servidor). Revisa en el panel de Cloudflare Zero Trust qué hostnames expone y protégelos con Access (login) si no son públicos.'
+        : 'Verifica que es intencionado y quién lo usa. Si no lo reconoces, bloquéalo en forward y revisa el equipo.',
     });
   }
 
@@ -301,5 +333,9 @@ export function analyze(j: any, abuse: Map<string, number>) {
 }
 
 export async function analysisRoutes(app: FastifyInstance) {
-  app.get<{ Params: { id: string } }>('/api/capture/analysis/:id', async (req) => analyze(await readSaved(req.params.id), await abuseScores()));
+  app.get<{ Params: { id: string } }>('/api/capture/analysis/:id', async (req) => {
+    const own = new Set<string>();
+    for (const a of await router.run(['/ip/address/print']).catch(() => [])) if (a.address) own.add(String(a.address).split('/')[0]);
+    return analyze(await readSaved(req.params.id), await abuseScores(), own);
+  });
 }
