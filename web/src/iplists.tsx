@@ -77,7 +77,7 @@ export function AbuseScore({ ip, lists, pending }: { ip: string; lists: State; p
 }
 
 /** Botones por IP: confiar, desconfiar e investigar en AbuseIPDB. */
-export function IpListButtons({ ip, lists }: { ip: string; lists: State }) {
+export function IpListButtons({ ip, lists, abuse = true }: { ip: string; lists: State; abuse?: boolean }) {
   const [busy, setBusy] = useState(false);
   const cur = lists.entries[ip]?.status;
   const toggle = (s: Status) => setIpStatus(ip, cur === s ? null : s).catch((e) => alert(e.message));
@@ -90,8 +90,8 @@ export function IpListButtons({ ip, lists }: { ip: string; lists: State }) {
     <span className="ipbtns">
       <button className={'icon' + (cur === 'trusted' ? ' on-ok' : '')} onClick={() => toggle('trusted')} title={cur === 'trusted' ? 'Quitar de confiables' : 'Confiar'}>👍</button>
       <button className={'icon' + (cur === 'untrusted' ? ' on-bad' : '')} onClick={() => toggle('untrusted')} title={cur === 'untrusted' ? 'Quitar de no confiables' : 'Desconfiar'}>👎</button>
-      <button className="icon" onClick={investigate} disabled={busy}
-        title={lists.abuseEnabled ? 'Investigar en AbuseIPDB (con puntuación alta pasa a no confiable)' : 'Abrir en AbuseIPDB (configura ABUSEIPDB_KEY para comprobarlo automáticamente)'}>{busy ? '…' : '🔍'}</button>
+      {abuse && <button className="icon" onClick={investigate} disabled={busy}
+        title={lists.abuseEnabled ? 'Investigar en AbuseIPDB (con puntuación alta pasa a no confiable)' : 'Abrir en AbuseIPDB (configura ABUSEIPDB_KEY para comprobarlo automáticamente)'}>{busy ? '…' : '🔍'}</button>}
     </span>
   );
 }

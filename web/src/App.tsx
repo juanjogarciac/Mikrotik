@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { api } from './api';
-import { Dashboard, Torch, Traffic } from './pages';
+import { Dashboard, Interfaces, Torch, Traffic } from './pages';
 import { FirewallPage } from './FirewallPage';
 import { CaptureView, CapturesPage } from './captures';
 import { ResourcePage } from './ResourcePage';
@@ -46,9 +46,10 @@ export default function App() {
     <div className="layout">
       <nav>
         <div className="brand">MikroTik <small>Manager</small></div>
-        <NavLink to="/">Resumen</NavLink>
+        <NavLink to="/" end>Dashboard</NavLink>
+        <NavLink to="/interfaces">Interfaces</NavLink>
         <NavLink to="/traffic">Tráfico</NavLink>
-        <NavLink to="/torch">Análisis</NavLink>
+        <NavLink to="/torch">Torch</NavLink>
         <NavLink to="/capturas">Capturas</NavLink>
         {groups.map((g) => (
           <div key={g}><div className="group">{g}</div>
@@ -62,6 +63,7 @@ export default function App() {
       <main>
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/interfaces" element={<Interfaces />} />
           <Route path="/traffic" element={<Traffic />} />
           <Route path="/torch" element={<Torch readOnlyApp={me.readOnly} onGoto={nav} />} />
           {RESOURCES.map((r) => <Route key={r.key} path={`/${r.group!.toLowerCase()}/${r.key}`} element={r.firewall ? <FirewallPage key={r.key} def={r} readOnlyApp={me.readOnly} /> : <ResourcePage key={r.key} def={r} readOnlyApp={me.readOnly} />} />)}

@@ -22,19 +22,16 @@ const MAX_POINTS = 600; // 10 min a 1 muestra/s
 
 export function Dashboard() {
   const [sys, setSys] = useState<any>();
-  const [ifs, setIfs] = useState<any[]>([]);
   const [err, setErr] = useState('');
-  const aliases = useIfAliases();
   useEffect(() => {
-    const load = () => Promise.all([api('/api/system'), api('/api/interfaces/stats')])
-      .then(([s, i]) => { setSys(s); setIfs(i); setErr(''); }).catch((e) => setErr(e.message));
+    const load = () => api('/api/system').then((s) => { setSys(s); setErr(''); }).catch((e) => setErr(e.message));
     load(); const t = setInterval(load, 3000); return () => clearInterval(t);
   }, []);
   const r = sys?.resource;
   const memUsed = r ? 100 - (Number(r['free-memory']) / Number(r['total-memory'])) * 100 : 0;
   return (
     <div>
-      <h2>Resumen {sys?.identity && <span className="muted">· {sys.identity}</span>}</h2>
+      <h2>Dashboard {sys?.identity && <span className="muted">· {sys.identity}</span>}</h2>
       {err && <div className="error">{err}</div>}
       {r && <div className="cards">
         <Stat label="Modelo" value={r['board-name']} sub={`RouterOS ${r.version}`} />
@@ -43,9 +40,24 @@ export function Dashboard() {
         <Stat label="Memoria" value={`${memUsed.toFixed(0)}%`} sub={`${fmtBytes(Number(r['total-memory']) - Number(r['free-memory']))} / ${fmtBytes(Number(r['total-memory']))}`} bar={memUsed} />
         <Stat label="Disco" value={fmtBytes(Number(r['free-hdd-space']))} sub={`libre de ${fmtBytes(Number(r['total-hdd-space']))}`} />
       </div>}
-      <h3>Interfaces</h3>
+    </div>
+  );
+}
+
+export function Interfaces() {
+  const [ifs, setIfs] = useState<any[]>([]);
+  const [err, setErr] = useState('');
+  const aliases = useIfAliases();
+  useEffect(() => {
+    const load = () => api('/api/interfaces/stats').then((i) => { setIfs(i); setErr(''); }).catch((e) => setErr(e.message));
+    load(); const t = setInterval(load, 3000); return () => clearInterval(t);
+  }, []);
+  return (
+    <div>
+      <h2>Interfaces</h2>
+      {err && <div className="error">{err}</div>}
       <DataTable rows={ifs.map((i) => ({ ...i, _state: i.disabled === 'true' ? 'deshabilitada' : i.running === 'true' ? 'activa' : 'sin enlace', _err: Number(i['rx-error']) + Number(i['tx-error']) }))}
-        rowKey={(i) => i.name} rowClass={(i) => (i.disabled === 'true' ? 'off' : '')}
+        rowKey={(i) => i.name} rowClass={(i) => (i.disabled === 'true' ? 'off' : '')} empty="Cargando interfaces…"
         columns={[
           { key: 'name', label: 'Nombre' },
           { key: '_alias', label: 'Alias', get: (i) => aliases[i.name] ?? '', render: (i) => <>{aliases[i.name] ?? <span className="muted">—</span>} <AliasButton name={i.name} aliases={aliases} /></> },
@@ -205,7 +217,7 @@ function TorchSummary({ rows, byIp, running, dir, canBan }: { rows: IpSummary[];
           { key: '_abuse', label: 'Abuse score', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score, render: (r) => (pub.includes(r.ip) ? <AbuseScore ip={r.ip} lists={lists} pending /> : null) },
           { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : lists.entries[r.ip]?.status ?? ''),
             render: (r) => <>{banned.has(r.ip) && <span className="banned-badge">Bloqueada</span>}<IpStatusBadge ip={r.ip} lists={lists} showScore={false} /></> },
-          { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} />{canBan && <BanButton ip={r.ip} banned={banned} local={isPrivateIp(r.ip) || byIp.has(r.ip)} />}</> },
+          { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} abuse={false} />{canBan && <BanButton ip={r.ip} banned={banned} local={isPrivateIp(r.ip) || byIp.has(r.ip)} />}</> },
         ]} rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')} />
     </div>
   );
@@ -227,7 +239,7 @@ export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (
   const hosts = useHosts(true);
 
   useEffect(() => {
-    list('interfaces').then((r) => { setIfaces(r.map((i) => i.name)); setIface(r[0]?.name ?? ''); }).catch((e) => setErr(e.message));
+    list('interfaces').then((r) => setIfaces(r.map((i) => i.name))).catch((e) => setErr(e.message));
     ws.current = openWS((m) => {
       if (m.error) { setErr(m.error); setRunning(false); return; }
       if (m.id === 'torch' && m.data) {
@@ -242,6 +254,13 @@ export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (
     });
     return () => ws.current?.close();
   }, []);
+
+  // interfaz por defecto: «digi» (por nombre o alias) hasta que el usuario elija otra; si no existe, la primera
+  const picked = useRef(false);
+  useEffect(() => {
+    if (picked.current || !ifaces.length) return;
+    setIface(ifaces.find((i) => /digi/i.test(i) || /digi/i.test(aliases[i] ?? '')) ?? ifaces[0]);
+  }, [ifaces, aliases]);
 
   // resumen en vivo: se recalcula cada 3 s mientras Torch está en marcha
   useEffect(() => {
@@ -272,10 +291,10 @@ export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (
 
   return (
     <div>
-      <h2>Análisis de tráfico (Torch)</h2>
+      <h2>Torch</h2>
       {err && <div className="error">{err}</div>}
       <div className="card form"><div className="grid">
-        <label>Interfaz<select value={iface} onChange={(e) => setIface(e.target.value)}>{ifaces.map((i) => <option key={i} value={i}>{ifText(aliases, i)}</option>)}</select></label>
+        <label>Interfaz<select value={iface} onChange={(e) => { picked.current = true; setIface(e.target.value); }}>{ifaces.map((i) => <option key={i} value={i}>{ifText(aliases, i)}</option>)}</select></label>
         <label>Origen<input placeholder="0.0.0.0/0" value={f.src} onChange={(e) => setF({ ...f, src: e.target.value })} /></label>
         <label>Destino<input placeholder="0.0.0.0/0" value={f.dst} onChange={(e) => setF({ ...f, dst: e.target.value })} /></label>
         <label>Puerto<input value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></label>
