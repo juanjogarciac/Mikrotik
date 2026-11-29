@@ -17,7 +17,15 @@ interface Rule { id: string; comment: string; prefix: string; log: boolean; disa
 interface Row {
   ip: string; dir: 'in' | 'out'; rule: string; ruleComment: string; prefix: string;
   count: number; first: string; last: string; protos: Record<string, number>; ports: Record<string, number>; peers: Record<string, number>; iface?: string;
+  ifaces?: Record<string, number>; srcPorts?: Record<string, number>; events?: Ev[];
 }
+/** Una línea del log ya desglosada. */
+interface Ev {
+  time: string; chain: string; inIf: string; outIf: string; srcMac?: string; state?: string; proto: string; flags?: string;
+  src: string; sport?: string; dst: string; dport?: string; nat?: string; len?: number; msg: string;
+}
+/** Eventos detallados que se guardan por fila (IP + regla); el resto queda en los contadores. */
+const MAX_EVENTS = 300;
 
 const file = () => join(config.dataDir, 'drops.json');
 let rows = new Map<string, Row>();
@@ -53,6 +61,18 @@ async function loadRules() {
 const LINE = /^(.*?)\s*\b(prerouting|output): in:(\S+) out:.*?proto (\S+)(?: \(([^)]*)\))?, (\S+?)->(\S+?), len \d+/;
 const hp = (s: string) => { const m = /^(\d+\.\d+\.\d+\.\d+)(?::(\d+))?$/.exec(s); return m ? { ip: m[1], port: m[2] } : undefined; };
 
+/** Desglosa todos los campos que RouterOS pone en la línea del log. */
+function parseEvent(time: string, msg: string, m: RegExpExecArray): Ev {
+  const src = hp(m[6])!; const dst = hp(m[7])!;
+  const len = /, len (\d+)/.exec(msg)?.[1];
+  return {
+    time, chain: m[2], inIf: m[3], outIf: /out:([^,]+)/.exec(msg)?.[1]?.trim() ?? '',
+    srcMac: /src-mac ([0-9a-f:]{17})/i.exec(msg)?.[1], state: /connection-state:([^\s,]+)/.exec(msg)?.[1],
+    proto: m[4].toLowerCase(), flags: m[5] || undefined, src: src.ip, sport: src.port, dst: dst.ip, dport: dst.port,
+    nat: /NAT ([^,]+(?:->[^,]+)?)/.exec(msg)?.[1], len: len ? Number(len) : undefined, msg,
+  };
+}
+
 function ingest(t: string, message: string) {
   const time = fullTime(t);
   const m = LINE.exec(message ?? '');
@@ -70,8 +90,13 @@ function ingest(t: string, message: string) {
   const r = rows.get(key) ?? { ip, dir: out ? 'out' : 'in', rule: rule.id, ruleComment: rule.comment, prefix: rule.prefix, count: 0, first: time, last: time, protos: {}, ports: {}, peers: {} };
   r.count++; r.last = time > r.last ? time : r.last; r.ruleComment = rule.comment; r.iface = m[3];
   bump(r.protos, proto + (m[5] && proto === 'icmp' ? ` (${m[5]})` : ''), 10);
-  bump(r.ports, dst.port ? `${proto}/${dst.port}` : undefined);
-  bump(r.peers, peer, 20);
+  bump(r.ports, dst.port ? `${proto}/${dst.port}` : undefined, 500);
+  bump(r.peers, peer, 200);
+  bump((r.ifaces ??= {}), m[3], 20);
+  bump((r.srcPorts ??= {}), src.port ? `${proto}/${src.port}` : undefined, 200);
+  const ev = parseEvent(time, message, m);
+  const evs = (r.events ??= []);
+  if (!evs.some((e) => e.time === ev.time && e.msg === ev.msg)) { evs.push(ev); if (evs.length > MAX_EVENTS) evs.splice(0, evs.length - MAX_EVENTS); }
   rows.set(key, r);
   if (time > lastTime) lastTime = time;
   dirty = true;
@@ -188,10 +213,35 @@ export async function dropRoutes(app: FastifyInstance) {
   app.get('/api/drops', async () => {
     await loadRules().catch(() => {});
     return {
-      rows: [...rows.values()].map((r) => ({ ...r, purpose: purpose(r) })),
+      rows: [...rows.values()].map(({ events, srcPorts, ...r }) => ({ ...r, purpose: purpose(r as Row), events: events?.length ?? 0 })),
       rules: rules.map((r) => ({ ...r, ok: r.log && !!r.prefix && byPrefix.get(r.prefix) === r })),
       following: following && !followErr, error: followErr,
     };
+  });
+
+  // Detalle completo de una fila: eventos guardados + líneas que aún queden en la memoria del log del router + la regla
+  app.get<{ Querystring: { ip?: string; rule?: string } }>('/api/drops/detail', async (req) => {
+    const r = rows.get(`${req.query.ip}|${req.query.rule}`);
+    if (!r) throw Object.assign(new Error('No encontrado'), { statusCode: 404 });
+    const events = [...(r.events ?? [])];
+    let logErr = '';
+    try {
+      for (const l of await router.run(['/log/print', '?topics=firewall,info'])) {
+        const msg = String(l.message ?? '');
+        if (!msg.includes(r.ip)) continue;
+        const m = LINE.exec(msg);
+        if (!m || m[1].trim() !== r.prefix) continue;
+        const time = fullTime(l.time);
+        if (!events.some((e) => e.time === time && e.msg === msg)) events.push(parseEvent(time, msg, m));
+      }
+    } catch (e: any) { logErr = e?.message ?? String(e); }
+    events.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
+    let ruleProps: Record<string, string> | null = null;
+    try {
+      const raw = await router.run(['/ip/firewall/raw/print', `?.id=${r.rule}`]);
+      if (raw[0]) ruleProps = Object.fromEntries(Object.entries(raw[0]).filter(([k]) => k !== '.id').map(([k, v]) => [k, String(v)]));
+    } catch { /* sin regla */ }
+    return { row: { ...r, events: undefined, purpose: purpose(r) }, events, ruleProps, logErr, maxEvents: MAX_EVENTS };
   });
 
   // Activa log=yes en todas las reglas drop de raw y asigna un log-prefix único donde falte o esté repetido
