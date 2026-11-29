@@ -4,6 +4,7 @@ import type { ResourceDef } from './resources';
 import { DataTable, Th, sortRows, useSort } from './sort';
 import { IfName, IpName, useIfAliases } from './aliases';
 import { useHosts, type Host } from './lookup';
+import { DropHistory } from './drops';
 
 const IF_COLS = new Set(['in-interface', 'out-interface']);
 const IP_COLS = new Set(['src-address', 'dst-address', 'to-addresses']);
@@ -31,7 +32,7 @@ function top<T>(xs: T[], f: (x: T) => string | undefined, n = 5): [string, numbe
   return [...m].sort((a, b) => b[1] - a[1]).slice(0, n);
 }
 
-export function FirewallPage({ def }: { def: ResourceDef }) {
+export function FirewallPage({ def, readOnlyApp }: { def: ResourceDef; readOnlyApp: boolean }) {
   const [rows, setRows] = useState<any[]>([]);
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState('');
@@ -204,6 +205,7 @@ export function FirewallPage({ def }: { def: ResourceDef }) {
           </tbody>
         </table>
       </div>
+      {def.key === 'fw-raw' && <div style={{ marginTop: 14 }}><DropHistory readOnly={readOnlyApp} /></div>}
     </div>
   );
 }

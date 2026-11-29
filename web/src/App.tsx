@@ -62,7 +62,7 @@ export default function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/traffic" element={<Traffic />} />
           <Route path="/torch" element={<Torch readOnlyApp={me.readOnly} onGoto={nav} />} />
-          {RESOURCES.map((r) => <Route key={r.key} path={`/${r.group!.toLowerCase()}/${r.key}`} element={r.firewall ? <FirewallPage key={r.key} def={r} /> : <ResourcePage key={r.key} def={r} readOnlyApp={me.readOnly} />} />)}
+          {RESOURCES.map((r) => <Route key={r.key} path={`/${r.group!.toLowerCase()}/${r.key}`} element={r.firewall ? <FirewallPage key={r.key} def={r} readOnlyApp={me.readOnly} /> : <ResourcePage key={r.key} def={r} readOnlyApp={me.readOnly} />} />)}
           <Route path="/listas" element={<ListsPage />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
