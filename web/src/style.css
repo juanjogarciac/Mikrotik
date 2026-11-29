@@ -108,3 +108,4 @@ td:has(> .purpose) { white-space:normal; min-width:260px; max-width:420px; }
 .cmds pre { background:#010409; border:1px solid var(--line); border-radius:6px; padding:8px; overflow:auto; font-size:12px; margin:4px 0; white-space:pre-wrap; }
 .analysis p { line-height:1.5; }
 .clickable { cursor:pointer; } span.bad { color:var(--bad); }
+td:has(> .ports) { white-space:normal; line-height:1.3; } .ports div { white-space:nowrap; font-size:12px; }

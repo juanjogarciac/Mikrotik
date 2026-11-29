@@ -14,6 +14,13 @@ interface DropRow {
 interface DropRule { id: string; comment: string; prefix: string; log: boolean; disabled: boolean; ok: boolean }
 interface Resp { rows: DropRow[]; rules: DropRule[]; following: boolean; error: string }
 
+/** "2026-11-24 21:24:42" -> "24/11 21:24" */
+const shortDate = (t: string) => { const m = /^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d)/.exec(t ?? ''); return m ? `${m[2]}/${m[1]} ${m[3]}` : t; };
+/** Texto recortado a n caracteres con «…»; el texto completo aparece al pasar el ratón. */
+function Clip({ text, n = 20, children }: { text: string; n?: number; children?: React.ReactNode }) {
+  if (!text) return null;
+  return <span title={text}>{text.length > n ? text.slice(0, n).trimEnd() + '…' : text}{children}</span>;
+}
 const topKeys = (o: Record<string, number>, n = 4) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
 
 export function DropHistory({ readOnly }: { readOnly: boolean }) {
@@ -89,20 +96,20 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
       <DataTable rows={view} rowKey={(r) => `${r.ip}|${r.rule}`} initial={{ key: 'last', dir: -1 }} empty="Aún no hay bloqueos registrados"
         rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')}
         columns={[
-          { key: 'last', label: 'Último', render: (r) => <span className="nowrap" title={`Primero: ${r.first}`}>{r.last}</span> },
+          { key: 'last', label: 'Último', render: (r) => <span className="nowrap" title={`Primero: ${r.first}\nÚltimo: ${r.last}`}>{shortDate(r.last)}</span> },
           { key: 'ip', label: 'IP', render: (r) => <IpName value={r.ip} byIp={hosts.byIp} /> },
           { key: 'dir', label: 'Sentido', render: (r) => (r.dir === 'in' ? <span className="rx">▼ Entrante</span> : <span className="tx">▲ Saliente</span>) },
           { key: '_rule', label: 'Regla', render: (r) => <span title={`${r.rule} · prefijo ${r.prefix}`}>{r._rule}</span> },
           { key: '_proto', label: 'Protocolo' },
-          { key: '_ports', label: 'Puertos destino', render: (r) => <span title={Object.entries(r.ports).map(([k, v]) => `${k}: ${v}`).join('\n')}>{r._ports}{Object.keys(r.ports).length > 6 ? ' …' : ''}</span> },
+          { key: '_ports', label: 'Puertos destino', render: (r) => <div className="ports" title={Object.entries(r.ports).map(([k, v]) => `${k}: ${v}`).join('\n')}>{topKeys(r.ports, 6).map((p) => <div key={p}>{p}</div>)}{Object.keys(r.ports).length > 6 && <div className="muted">+{Object.keys(r.ports).length - 6} más…</div>}</div> },
           { key: 'count', label: 'Intentos' },
-          { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP' },
-          { key: '_org', label: 'Organización', render: (r) => <>{r._org}{r._asn ? <span className="muted small"> AS{r._asn}</span> : null}</> },
+          { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP', render: (r) => <Clip text={r._isp} /> },
+          { key: '_org', label: 'Organización', render: (r) => <Clip text={r._org + (r._asn ? ` · AS${r._asn}` : '')} n={20} /> },
           { key: '_abuse', label: 'Abuse score', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score, render: (r) => (r._local ? null : <AbuseScore ip={r.ip} lists={lists} pending />) },
           { key: 'purpose', label: 'Comentario (posible intención)', render: (r) => <span className="small purpose" title={r.purpose}>{r.purpose}</span> },
           { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : lists.entries[r.ip]?.status ?? ''),
             render: (r) => <>{banned.has(r.ip) && <span className="banned-badge">Bloqueada</span>}<IpStatusBadge ip={r.ip} lists={lists} showScore={false} /></> },
-          { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} />{!readOnly && <BanButton ip={r.ip} banned={banned} local={r._local} />}</> },
+          { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} />{!readOnly && <BanButton ip={r.ip} banned={banned} local={r._local} icon />}</> },
         ]} />
     </div>
   );

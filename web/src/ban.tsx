@@ -24,7 +24,7 @@ export function useBanned(): Set<string> {
 
 const isIPv4 = (ip: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip);
 
-export function BanButton({ ip, banned, local }: { ip: string; banned: Set<string>; local: boolean }) {
+export function BanButton({ ip, banned, local, icon }: { ip: string; banned: Set<string>; local: boolean; icon?: boolean }) {
   const [busy, setBusy] = useState(false);
   if (!isIPv4(ip)) return null;
   const on = banned.has(ip);
@@ -41,6 +41,8 @@ export function BanButton({ ip, banned, local }: { ip: string; banned: Set<strin
     } catch (e: any) { alert(e.message); } finally { setBusy(false); }
   };
   return (
+    icon ? <button className={'icon' + (on ? ' on-bad' : '')} onClick={click} disabled={busy}
+      title={on ? 'Bloqueada en el router: pulsa para desbloquear' : 'Bloquear todo el tráfico con esta IP en el router (lista Banned)'}>{busy ? '…' : '🚫'}</button> :
     <button className={'ban-btn' + (on ? ' on' : '')} onClick={click} disabled={busy}
       title={on ? 'Quitar de la lista Banned del router' : 'Bloquear todo el tráfico con esta IP en el router'}>
       {on ? 'Desbloquear' : '🚫 Bloquear'}
