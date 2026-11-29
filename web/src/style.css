@@ -90,3 +90,6 @@ td .ports { display:inline-flex; flex-wrap:wrap; gap:4px; white-space:normal; }
 .tabs button { margin:0; border:1px solid transparent; border-bottom:none; border-radius:6px 6px 0 0; background:transparent; color:var(--mut); }
 .tabs button:hover { color:var(--text); border-color:transparent; }
 .tabs button.active { background:var(--bg); color:var(--text); border-color:var(--line); margin-bottom:-1px; }
+button.ban-btn { color:var(--bad); font-size:12px; padding:3px 8px; } button.ban-btn.on { color:var(--text); border-color:var(--bad); background:#3d1418; }
+tr.banned-row td { color:var(--mut); text-decoration:line-through; text-decoration-color:var(--bad); } tr.banned-row td:last-child, tr.banned-row td:nth-last-child(2) { text-decoration:none; }
+.banned-badge { color:#fff; background:var(--bad); border-radius:4px; padding:1px 6px; font-size:11px; margin-right:4px; }

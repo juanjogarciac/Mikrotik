@@ -4,6 +4,7 @@ import { DataTable } from './sort';
 import { PALETTE, TrafficChart, type Dir, type Point } from './TrafficChart';
 import { IfName, IpName, ifText, setIfAlias, useIfAliases } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
+import { BanButton, useBanned } from './ban';
 import { AbuseScore, IpListButtons, IpStatusBadge, useAbuse, useIpLists } from './iplists';
 
 /** Botón para poner / quitar el alias de una interfaz (se guarda en la app, no en el router). */
@@ -173,7 +174,8 @@ function summarize(seen: Map<string, TorchRow & { peak: number }>, dir: TorchDir
     .sort((a, b) => b.conns - a.conns || b.bits - a.bits).slice(0, n);
 }
 
-function TorchSummary({ rows, byIp, running, dir }: { rows: IpSummary[]; byIp: ReturnType<typeof useHosts>['byIp']; running: boolean; dir: TorchDir }) {
+function TorchSummary({ rows, byIp, running, dir, canBan }: { rows: IpSummary[]; byIp: ReturnType<typeof useHosts>['byIp']; running: boolean; dir: TorchDir; canBan: boolean }) {
+  const banned = useBanned();
   const pub = useMemo(() => rows.map((r) => r.ip).filter((ip) => !isPrivateIp(ip) && !byIp.has(ip)), [rows, byIp]);
   const info = useIpInfo(pub);
   const lists = useIpLists();
@@ -201,14 +203,15 @@ function TorchSummary({ rows, byIp, running, dir }: { rows: IpSummary[]; byIp: R
           { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP' },
           { key: '_org', label: 'Organización', render: (r) => <>{r._org}{r._asn ? <span className="muted small"> AS{r._asn}</span> : null}</> },
           { key: '_abuse', label: 'Abuse score', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score, render: (r) => (pub.includes(r.ip) ? <AbuseScore ip={r.ip} lists={lists} pending /> : null) },
-          { key: '_st', label: 'Estado', get: (r) => lists.entries[r.ip]?.status ?? '', render: (r) => <IpStatusBadge ip={r.ip} lists={lists} showScore={false} /> },
-          { key: '_a', label: '', sortable: false, render: (r) => <IpListButtons ip={r.ip} lists={lists} /> },
-        ]} rowClass={(r) => (lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')} />
+          { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : lists.entries[r.ip]?.status ?? ''),
+            render: (r) => <>{banned.has(r.ip) && <span className="banned-badge">Bloqueada</span>}<IpStatusBadge ip={r.ip} lists={lists} showScore={false} /></> },
+          { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} />{canBan && <BanButton ip={r.ip} banned={banned} local={isPrivateIp(r.ip) || byIp.has(r.ip)} />}</> },
+        ]} rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')} />
     </div>
   );
 }
 
-export function Torch({ onGoto }: { readOnlyApp: boolean; onGoto: (path: string) => void }) {
+export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (path: string) => void }) {
   const [ifaces, setIfaces] = useState<string[]>([]);
   const [iface, setIface] = useState('');
   const [f, setF] = useState({ src: '', dst: '', port: 'any', proto: 'any' });
@@ -288,7 +291,7 @@ export function Torch({ onGoto }: { readOnlyApp: boolean; onGoto: (path: string)
           <button className={tab === 'out' ? 'active' : ''} onClick={() => setTab('out')}>▲ Saliente (IP destino) <span className="muted small">{shown.out.length}</span></button>
           <button className={tab === 'in' ? 'active' : ''} onClick={() => setTab('in')}>▼ Entrante (IP origen) <span className="muted small">{shown.in.length}</span></button>
         </div>
-        <TorchSummary key={tab} rows={shown[tab]} byIp={hosts.byIp} running={running} dir={tab} />
+        <TorchSummary key={tab} rows={shown[tab]} byIp={hosts.byIp} running={running} dir={tab} canBan={!readOnlyApp} />
       </div>
     </div>
   );

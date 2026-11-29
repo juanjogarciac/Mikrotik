@@ -14,6 +14,7 @@ import { lookupRoutes } from './routes/lookup.js';
 import { aliasRoutes } from './routes/aliases.js';
 import { ipListRoutes } from './routes/iplists.js';
 import { portScanRoutes } from './routes/portscan.js';
+import { banRoutes } from './routes/ban.js';
 import { router } from './routeros/client.js';
 
 assertConfig();
@@ -47,6 +48,7 @@ await app.register(lookupRoutes);
 await app.register(aliasRoutes);
 await app.register(ipListRoutes);
 await app.register(portScanRoutes);
+await app.register(banRoutes);
 
 const webDir = resolve(process.env.WEB_DIR ?? '../web/dist');
 if (existsSync(webDir)) {
