@@ -4,7 +4,6 @@ import type { ResourceDef } from './resources';
 import { DataTable, Th, sortRows, useSort } from './sort';
 import { IfName, IpName, useIfAliases } from './aliases';
 import { useHosts, type Host } from './lookup';
-import { DropHistory } from './drops';
 
 const IF_COLS = new Set(['in-interface', 'out-interface']);
 const IP_COLS = new Set(['src-address', 'dst-address', 'to-addresses']);
@@ -205,7 +204,6 @@ export function FirewallPage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
           </tbody>
         </table>
       </div>
-      {def.key === 'fw-raw' && <div style={{ marginTop: 14 }}><DropHistory readOnly={readOnlyApp} /></div>}
     </div>
   );
 }

@@ -19,7 +19,6 @@ interface Row {
   count: number; first: string; last: string; protos: Record<string, number>; ports: Record<string, number>; peers: Record<string, number>; iface?: string;
 }
 
-const MAX_ROWS = 5000;
 const file = () => join(config.dataDir, 'drops.json');
 let rows = new Map<string, Row>();
 let lastTime = '';
@@ -78,15 +77,9 @@ function ingest(t: string, message: string) {
   dirty = true;
 }
 
-function trim() {
-  if (rows.size <= MAX_ROWS) return;
-  const keep = [...rows].sort((a, b) => (b[1].last > a[1].last ? 1 : -1)).slice(0, MAX_ROWS);
-  rows = new Map(keep);
-}
-
 async function save() {
   if (!dirty) return;
-  dirty = false; trim();
+  dirty = false;
   await mkdir(config.dataDir, { recursive: true });
   await writeFile(file(), JSON.stringify({ lastTime, rows: [...rows.values()] }));
 }
@@ -217,12 +210,5 @@ export async function dropRoutes(app: FastifyInstance) {
     await loadRules();
     if (changed.length) audit(req, 'enable-log', '/ip/firewall/raw', { rules: changed });
     return { ok: true, changed: changed.length };
-  });
-
-  app.delete('/api/drops', async (req) => {
-    if (config.app.readOnly) throw Object.assign(new Error('La app está en modo solo lectura'), { statusCode: 403 });
-    rows.clear(); dirty = true; await save();
-    audit(req, 'clear', 'drops-history');
-    return { ok: true };
   });
 }

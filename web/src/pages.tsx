@@ -5,7 +5,7 @@ import { PALETTE, TrafficChart, type Dir, type Point } from './TrafficChart';
 import { IfName, IpName, ifText, setIfAlias, useIfAliases } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
 import { BanButton, useBanned } from './ban';
-import { AbuseScore, IpListButtons, IpStatusBadge, useAbuse, useIpLists } from './iplists';
+import { AbuseScore, isAbusive, useAbuse, useIpLists } from './iplists';
 
 /** Botón para poner / quitar el alias de una interfaz (se guarda en la app, no en el router). */
 function AliasButton({ name, aliases }: { name: string; aliases: Record<string, string> }) {
@@ -214,11 +214,11 @@ function TorchSummary({ rows, byIp, running, dir, canBan }: { rows: IpSummary[];
           { key: 'bits', label: 'Bandwidth', render: (r) => fmtBits(r.bits) },
           { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP' },
           { key: '_org', label: 'Organización', render: (r) => <>{r._org}{r._asn ? <span className="muted small"> AS{r._asn}</span> : null}</> },
-          { key: '_abuse', label: 'Abuse score', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score, render: (r) => (pub.includes(r.ip) ? <AbuseScore ip={r.ip} lists={lists} pending /> : null) },
-          { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : lists.entries[r.ip]?.status ?? ''),
-            render: (r) => <>{banned.has(r.ip) && <span className="banned-badge">Bloqueada</span>}<IpStatusBadge ip={r.ip} lists={lists} showScore={false} /></> },
-          { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} abuse={false} />{canBan && <BanButton ip={r.ip} banned={banned} local={isPrivateIp(r.ip) || byIp.has(r.ip)} />}</> },
-        ]} rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')} />
+          { key: '_abuse', label: 'Abuse score', get: (r) => lists.checks[r.ip]?.score, render: (r) => (pub.includes(r.ip) ? <AbuseScore ip={r.ip} lists={lists} pending /> : null) },
+          { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : ''),
+            render: (r) => (banned.has(r.ip) ? <span className="banned-badge">Bloqueada</span> : null) },
+          { key: '_a', label: '', sortable: false, render: (r) => (canBan ? <BanButton ip={r.ip} banned={banned} local={isPrivateIp(r.ip) || byIp.has(r.ip)} /> : null) },
+        ]} rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : isAbusive(lists, r.ip) ? 'st-row-untrusted' : '')} />
     </div>
   );
 }

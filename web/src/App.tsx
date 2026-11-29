@@ -5,7 +5,7 @@ import { Dashboard, Interfaces, Torch, Traffic } from './pages';
 import { FirewallPage } from './FirewallPage';
 import { CaptureView, CapturesPage } from './captures';
 import { ResourcePage } from './ResourcePage';
-import { ListsPage } from './iplists';
+import { DroppedPage } from './drops';
 import { RESOURCES } from './resources';
 
 function Login({ onOk }: { onOk: (me: any) => void }) {
@@ -55,7 +55,7 @@ export default function App() {
           <div key={g}><div className="group">{g}</div>
             {RESOURCES.filter((r) => r.group === g).map((r) => <NavLink key={r.key} to={`/${g.toLowerCase()}/${r.key}`}>{r.title}</NavLink>)}
           </div>))}
-        <div><div className="group">Listas</div><NavLink to="/listas">Listas de IPs</NavLink></div>
+        <div><div className="group">Listas</div><NavLink to="/dropped">Dropped</NavLink></div>
         <div className="spacer" />
         <div className="muted small"><span className={'dot ' + (status?.status === 'online' ? 'on' : 'down')} />Router: {status?.status ?? '…'}{me.readOnly && ' · solo lectura'}</div>
         <button onClick={async () => { await api('/api/logout', { method: 'POST' }); setMe(null); }}>Salir</button>
@@ -67,7 +67,7 @@ export default function App() {
           <Route path="/traffic" element={<Traffic />} />
           <Route path="/torch" element={<Torch readOnlyApp={me.readOnly} onGoto={nav} />} />
           {RESOURCES.map((r) => <Route key={r.key} path={`/${r.group!.toLowerCase()}/${r.key}`} element={r.firewall ? <FirewallPage key={r.key} def={r} readOnlyApp={me.readOnly} /> : <ResourcePage key={r.key} def={r} readOnlyApp={me.readOnly} />} />)}
-          <Route path="/listas" element={<ListsPage />} />
+          <Route path="/dropped" element={<DroppedPage readOnly={me.readOnly} />} />
           <Route path="/capturas" element={<CapturesPage />} />
           <Route path="/capturas/:id" element={<CaptureView readOnly={me.readOnly} />} />
           <Route path="*" element={<Navigate to="/" />} />

@@ -3,7 +3,7 @@ import { api } from './api';
 import { DataTable } from './sort';
 import { IpName } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
-import { AbuseScore, IpListButtons, IpStatusBadge, useAbuse, useIpLists } from './iplists';
+import { AbuseButton, AbuseScore, isAbusive, useAbuse, useIpLists } from './iplists';
 import { BanButton, useBanned } from './ban';
 
 /** Historial de IPs descartadas por las reglas drop de raw (a partir del log del router). */
@@ -29,7 +29,6 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
   const [q, setQ] = useState('');
   const [hideLocal, setHideLocal] = useState(false);
   const [hideAbuse, setHideAbuse] = useState(false);
-  const [hideTrusted, setHideTrusted] = useState(false);
   const [busy, setBusy] = useState(false);
   const hosts = useHosts(true);
   const lists = useIpLists();
@@ -44,20 +43,15 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
     setBusy(true);
     try { await api('/api/drops/enable-log', { method: 'POST' }); await load(); } catch (e: any) { alert(e.message); } finally { setBusy(false); }
   };
-  const clear = async () => {
-    if (!confirm('¿Vaciar el historial de IPs bloqueadas? (no toca el router)')) return;
-    try { await api('/api/drops', { method: 'DELETE' }); await load(); } catch (e: any) { alert(e.message); }
-  };
 
   const isLocal = (ip: string) => isPrivateIp(ip) || hosts.byIp.has(ip);
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
     return data.rows.filter((r) => (!hideLocal || !isLocal(r.ip))
       && (!hideAbuse || !/abuseip/i.test(`${r.ruleComment} ${r.prefix}`))
-      && (!hideTrusted || lists.entries[r.ip]?.status !== 'trusted')
       && (!s || [r.ip, r.ruleComment, r.purpose, ...Object.keys(r.ports), hosts.byIp.get(r.ip)?.alias ?? ''].some((v) => v.toLowerCase().includes(s))));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.rows, q, hideLocal, hideAbuse, hideTrusted, hosts, lists]);
+  }, [data.rows, q, hideLocal, hideAbuse, hosts]);
 
   const pub = useMemo(() => [...new Set(rows.map((r) => r.ip))].filter((ip) => !isLocal(ip)).slice(0, 300),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -80,13 +74,11 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
   return (
     <div className="card">
       <div className="toolbar" style={{ marginBottom: 6 }}>
-        <h3>Historial de IPs bloqueadas (drop) {data.following && <span className="live">● en vivo</span>}</h3>
+        <h3>IPs bloqueadas (drop) {data.following && <span className="live">● en vivo</span>}</h3>
         <input placeholder="Filtrar IP, regla, puerto…" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="inline"><input type="checkbox" checked={hideLocal} onChange={(e) => setHideLocal(e.target.checked)} />Ocultar redes locales</label>
         <label className="inline"><input type="checkbox" checked={hideAbuse} onChange={(e) => setHideAbuse(e.target.checked)} />Ocultar reglas AbuseIP</label>
-        <label className="inline"><input type="checkbox" checked={hideTrusted} onChange={(e) => setHideTrusted(e.target.checked)} />Ocultar confiables</label>
         <span className="muted">{rows.length}/{data.rows.length}</span>
-        {!readOnly && <button onClick={clear}>Vaciar</button>}
       </div>
       <div className="muted small" style={{ marginBottom: 8 }}>
         Se obtiene del log del firewall del router: una fila por IP y regla. «Entrante» = la IP externa intentó entrar; «Saliente» = un equipo de la red intentó salir hacia ella.
@@ -100,7 +92,7 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
         </div>
       )}
       <DataTable rows={view} rowKey={(r) => `${r.ip}|${r.rule}`} initial={{ key: 'last', dir: -1 }} empty="Aún no hay bloqueos registrados"
-        rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')}
+        rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : isAbusive(lists, r.ip) ? 'st-row-untrusted' : '')}
         columns={[
           { key: 'last', label: 'Último', render: (r) => <span className="nowrap" title={`Primero: ${r.first}\nÚltimo: ${r.last}`}>{shortDate(r.last)}</span> },
           { key: 'ip', label: 'IP', render: (r) => <IpName value={r.ip} byIp={hosts.byIp} /> },
@@ -111,12 +103,22 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
           { key: 'count', label: 'Intentos' },
           { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP', render: (r) => <Clip text={r._isp} /> },
           { key: '_org', label: 'Organización', render: (r) => <Clip text={r._org + (r._asn ? ` · AS${r._asn}` : '')} n={20} /> },
-          { key: '_abuse', label: 'Abuse score', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score, render: (r) => (r._local ? null : <AbuseScore ip={r.ip} lists={lists} pending />) },
+          { key: '_abuse', label: 'Abuse score', get: (r) => lists.checks[r.ip]?.score, render: (r) => (r._local ? null : <AbuseScore ip={r.ip} lists={lists} pending />) },
           { key: 'purpose', label: 'Comentario (posible intención)', render: (r) => <span className="small purpose" title={r.purpose}>{r.purpose}</span> },
-          { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : lists.entries[r.ip]?.status ?? ''),
-            render: (r) => <>{banned.has(r.ip) && <span className="banned-badge">Bloqueada</span>}<IpStatusBadge ip={r.ip} lists={lists} showScore={false} /></> },
-          { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} />{!readOnly && <BanButton ip={r.ip} banned={banned} local={r._local} icon />}</> },
+          { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : ''),
+            render: (r) => (banned.has(r.ip) ? <span className="banned-badge">Bloqueada</span> : null) },
+          { key: '_a', label: '', sortable: false, render: (r) => <>{!r._local && <AbuseButton ip={r.ip} lists={lists} />}{!readOnly && <BanButton ip={r.ip} banned={banned} local={r._local} icon />}</> },
         ]} />
+    </div>
+  );
+}
+
+/** Página «Dropped» (menú Listas): histórico permanente de IPs descartadas por las reglas drop de raw. */
+export function DroppedPage({ readOnly }: { readOnly: boolean }) {
+  return (
+    <div>
+      <h2>Dropped</h2>
+      <DropHistory readOnly={readOnly} />
     </div>
   );
 }

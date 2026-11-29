@@ -53,10 +53,6 @@ async function abuseScores(): Promise<Map<string, number>> {
   try {
     const j = JSON.parse(await readFile(join(config.dataDir, 'iplists.json'), 'utf8'));
     for (const [ip, a] of Object.entries<any>(j.checks ?? {})) if (a?.score !== undefined) out.set(ip, a.score);
-    for (const [ip, e] of Object.entries<any>(j.entries ?? {})) {
-      if (e?.abuse?.score !== undefined) out.set(ip, e.abuse.score);
-      if (e?.status === 'untrusted' && !out.has(ip)) out.set(ip, 100);
-    }
   } catch { /* sin listas */ }
   return out;
 }

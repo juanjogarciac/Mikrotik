@@ -4,7 +4,7 @@ import { api, fmtBytes } from './api';
 import { DataTable } from './sort';
 import { IpName } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
-import { AbuseScore, IpListButtons, useAbuse, useIpLists } from './iplists';
+import { AbuseButton, AbuseScore, isAbusive, useAbuse, useIpLists } from './iplists';
 import { BanButton, useBanned } from './ban';
 
 /** Capturas de paquetes guardadas (botón «Capturar» del firewall): listado, borrado y pre-análisis. */
@@ -183,13 +183,13 @@ export function CaptureView({ readOnly }: { readOnly: boolean }) {
         <div className="card">
           <h3 style={{ marginTop: 0 }}>IPs públicas</h3>
           <DataTable rows={a.external.map((e) => ({ ...e, _geo: geo(e.ip), _isp: info.get(e.ip)?.isp ?? info.get(e.ip)?.org ?? '' }))} rowKey={(r) => r.ip} initial={{ key: 'bytes', dir: -1 }} empty="—"
-            rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : lists.entries[r.ip] ? `st-row-${lists.entries[r.ip].status}` : '')}
+            rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : isAbusive(lists, r.ip) ? 'st-row-untrusted' : '')}
             columns={[
               { key: 'ip', label: 'IP', render: (r) => <IpName value={r.ip} byIp={hosts.byIp} /> },
               { key: 'bytes', label: 'Volumen', render: (r) => fmtBytes(r.bytes) },
               { key: '_geo', label: 'País' }, { key: '_isp', label: 'ISP / Org.' },
-              { key: '_abuse', label: 'Abuse', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score ?? r.abuse, render: (r) => <AbuseScore ip={r.ip} lists={lists} pending /> },
-              { key: '_a', label: '', sortable: false, render: (r) => <><IpListButtons ip={r.ip} lists={lists} />{!readOnly && <BanButton ip={r.ip} banned={banned} local={false} />}</> },
+              { key: '_abuse', label: 'Abuse', get: (r) => lists.checks[r.ip]?.score ?? r.abuse, render: (r) => <AbuseScore ip={r.ip} lists={lists} pending /> },
+              { key: '_a', label: '', sortable: false, render: (r) => <><AbuseButton ip={r.ip} lists={lists} />{!readOnly && <BanButton ip={r.ip} banned={banned} local={false} />}</> },
             ]} />
         </div>
       </div>

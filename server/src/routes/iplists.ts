@@ -3,30 +3,23 @@ import { isIP } from 'node:net';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from '../config.js';
-import { audit } from '../audit.js';
 
 /**
- * Listas de IPs de la app (no tocan el router): confiables, no confiables y peligrosas.
- * Una IP pasa a "no confiable" automáticamente si AbuseIPDB devuelve una puntuación >= ABUSE_THRESHOLD
- * (salvo que se haya marcado a mano como confiable).
- * Persistencia en DATA_DIR/iplists.json.
+ * Caché de puntuaciones de AbuseIPDB (Abuse Confidence Score) de las IPs públicas vistas en la app.
+ * ABUSE_THRESHOLD solo se usa para resaltar las IPs con puntuación alta.
+ * Persistencia en DATA_DIR/iplists.json ({ checks }).
  */
-export type Status = 'trusted' | 'untrusted';
 interface Abuse { score: number; reports: number; country?: string; isp?: string; domain?: string; usage?: string; lastReported?: string; whitelisted?: boolean; checkedAt: number }
-interface Entry { status: Status; note?: string; at: number; abuse?: Abuse }
-
-const STATUSES = new Set<Status>(['trusted', 'untrusted']);
 const ABUSE_THRESHOLD = 75;
 const CHECK_TTL = 24 * 3600_000;
 const DAILY_LIMIT = 900; // el plan gratuito permite 1000/día; se deja margen para las consultas manuales
 
 const file = () => join(config.dataDir, 'iplists.json');
-let entries: Record<string, Entry> = {};
-let checks: Record<string, Abuse> = {}; // resultados de AbuseIPDB de IPs que no están en ninguna lista
+let checks: Record<string, Abuse> = {}; // resultados de AbuseIPDB por IP
 
 const save = async () => {
   await mkdir(config.dataDir, { recursive: true });
-  await writeFile(file(), JSON.stringify({ entries, checks }, null, 1));
+  await writeFile(file(), JSON.stringify({ checks }, null, 1));
 };
 
 const ipOf = (v: string) => {
@@ -63,17 +56,9 @@ function isPublic(ip: string) {
   return isIP(ip) === 6 && /^[23]/.test(ip);
 }
 
-const fresh = (ip: string) => { const a = entries[ip]?.abuse ?? checks[ip]; return a && Date.now() - a.checkedAt < CHECK_TTL ? a : undefined; };
+const fresh = (ip: string) => { const a = checks[ip]; return a && Date.now() - a.checkedAt < CHECK_TTL ? a : undefined; };
 
-/** Guarda el resultado; si es positivo la IP pasa a "peligrosa". */
-function apply(ip: string, abuse: Abuse) {
-  if (abuse.score >= ABUSE_THRESHOLD && entries[ip]?.status !== 'trusted') {
-    const was = entries[ip]?.status === 'untrusted';
-    entries[ip] = { ...entries[ip], status: 'untrusted', at: was ? entries[ip].at : Date.now(), abuse };
-    delete checks[ip];
-  } else if (entries[ip]) entries[ip].abuse = abuse;
-  else checks[ip] = abuse;
-}
+const apply = (ip: string, abuse: Abuse) => { checks[ip] = abuse; };
 
 // ---- cola de consultas automáticas (1 a la vez, con cupo diario) ----
 const queue: string[] = [];
@@ -108,45 +93,27 @@ async function pump() {
 }
 
 export async function ipListRoutes(app: FastifyInstance) {
-  try { const j = JSON.parse(await readFile(file(), 'utf8')); entries = j.entries ?? {}; checks = j.checks ?? {}; } catch { /* vacío */ }
-  // "peligrosa" ya no existe (se asignaba automáticamente con el umbral antiguo): se reevalúa con el actual
-  let migrated = false;
-  for (const [ip, e] of Object.entries(entries)) {
-    if (STATUSES.has(e.status)) continue;
-    migrated = true;
-    if (e.abuse && e.abuse.score < ABUSE_THRESHOLD) { checks[ip] = e.abuse; delete entries[ip]; } else e.status = 'untrusted';
-  }
-  if (migrated) await save();
+  try {
+    const j = JSON.parse(await readFile(file(), 'utf8'));
+    checks = j.checks ?? {};
+    // las listas confiables/no confiables ya no existen: se conserva solo su puntuación de AbuseIPDB y se borran
+    if (j.entries) {
+      for (const [ip, e] of Object.entries<any>(j.entries)) if (e?.abuse && !checks[ip]) checks[ip] = e.abuse;
+      await save();
+    }
+  } catch { /* vacío */ }
   await loadFileKey();
   setInterval(loadFileKey, 60_000).unref(); // recoge la clave si se añade o cambia sin reiniciar
 
-  app.get('/api/iplists', async () => ({ entries, checks, abuseEnabled: !!apiKey(), threshold: ABUSE_THRESHOLD }));
+  app.get('/api/iplists', async () => ({ checks, abuseEnabled: !!apiKey(), threshold: ABUSE_THRESHOLD }));
 
-  // Poner en una lista (status) o quitar de todas (status null)
-  app.put<{ Params: { ip: string }; Body: { status?: Status | null; note?: string } }>('/api/iplists/:ip', async (req) => {
-    const ip = ipOf(req.params.ip);
-    const status = req.body?.status ?? null;
-    if (status === null) delete entries[ip];
-    else {
-      if (!STATUSES.has(status)) throw Object.assign(new Error('Lista inválida'), { statusCode: 400 });
-      const prev = entries[ip];
-      entries[ip] = { status, note: String(req.body?.note ?? prev?.note ?? '').slice(0, 200) || undefined, at: Date.now(), abuse: prev?.abuse ?? checks[ip] };
-      delete checks[ip];
-    }
-    await save();
-    audit(req, 'iplist', ip, { status });
-    return { entry: entries[ip] ?? null };
-  });
-
-  // Consultar AbuseIPDB; si es positiva (score >= umbral) se marca como peligrosa
+  // Consultar AbuseIPDB a demanda (botón 🔍)
   app.post<{ Params: { ip: string } }>('/api/iplists/:ip/abuse', async (req) => {
     const ip = ipOf(req.params.ip);
     const abuse = fresh(ip) ?? await abuseCheck(ip);
-    const positive = abuse.score >= ABUSE_THRESHOLD;
-    if (positive && !entries[ip]) audit(req, 'iplist', ip, { status: 'untrusted', score: abuse.score });
     apply(ip, abuse);
     await save();
-    return { abuse, positive, entry: entries[ip] ?? null };
+    return { abuse, positive: abuse.score >= ABUSE_THRESHOLD };
   });
 
   // Consulta automática: devuelve lo que ya se sabe y encola el resto (solo IPs públicas)
@@ -162,6 +129,6 @@ export async function ipListRoutes(app: FastifyInstance) {
       }
       void pump();
     }
-    return { results, pending, entries, enabled: !!apiKey(), quota: { used, limit: DAILY_LIMIT } };
+    return { results, pending, enabled: !!apiKey(), quota: { used, limit: DAILY_LIMIT } };
   });
 }
