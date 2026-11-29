@@ -260,7 +260,7 @@ function DropDetail({ ip, rule, hosts, lists, geo, banned, readOnly, onClose }: 
             </div>
             {d!.logErr && <div className="muted small">No se pudo leer el log actual del router: {d!.logErr}</div>}
             {d!.events.length === 0 && <div className="muted small">No hay eventos detallados: este bloqueo se registró antes de que se guardaran y el router ya no los tiene en su log. Solo quedan los contadores de arriba.</div>}
-            {evs.length > 0 && <div className="tablewrap"><table className="events"><thead><tr>
+            {evs.length > 0 && <div className="tablewrap evwrap"><table className="events"><thead><tr>
               <th>Fecha</th><th>Cadena</th><th>Interfaz</th><th>MAC origen</th><th>Estado</th><th>Protocolo</th><th>Origen</th><th>Destino</th><th>NAT</th><th>Tamaño</th></tr></thead>
               <tbody>{evs.map((e, i) => <Fragment key={i}><tr>
                 <td className="nowrap">{e.time}</td><td>{e.chain}</td>
