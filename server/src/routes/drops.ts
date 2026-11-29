@@ -170,6 +170,8 @@ function purpose(r: Row): string {
   if (/port 0/.test(c)) return 'Paquetes al puerto 0: huella de sistema operativo (fingerprinting) o paquetes malformados';
   if (/syn\+fin|fin\+rst|syn\+rst|invalid flags/.test(c)) return 'Combinación de flags TCP inválida: escaneo sigiloso (stealth scan) o evasión de firewall';
   if (/fragment/.test(c)) return 'Paquetes fragmentados: intento de evadir el firewall o ataque de denegación de servicio';
+  if (/icmp \(type 0,/.test(protos)) return 'Respuesta de ping (echo reply) a una petición hecha desde tu red: probablemente legítimo, no un ataque (la regla lo descarta por tamaño)';
+  if (/icmp \(type 3,/.test(protos)) return 'ICMP «destino inalcanzable»: suele ser una respuesta legítima de la red (PMTUD), no un ataque';
   if (/icmp/.test(c) || protos.startsWith('icmp')) return /large|attack/.test(c) ? 'ICMP de gran tamaño: ping de la muerte / denegación de servicio' : 'ICMP: comprobar si la IP está viva (ping sweep)';
   if (/illegal|bogon/.test(c)) return 'IP de origen ilegal/no enrutable: falsificación de dirección (spoofing)';
   if (/dns/.test(c)) return PORT_PURPOSE['udp/53'];
