@@ -24,7 +24,7 @@ interface Row {
 /** Una línea del log ya desglosada. */
 interface Ev {
   time: string; chain: string; inIf: string; outIf: string; srcMac?: string; state?: string; proto: string; flags?: string;
-  src: string; sport?: string; dst: string; dport?: string; nat?: string; len?: number; msg: string;
+  src: string; sport?: string; dst: string; dport?: string; nat?: string; len?: number; msg: string; id?: string;
 }
 /** Eventos detallados que se guardan por fila (IP + regla); el resto queda en los contadores. */
 const MAX_EVENTS = 300;
@@ -47,12 +47,19 @@ const bump = (o: Record<string, number>, k: string | undefined, max = 30) => {
 };
 
 let routerDate = '';
+let routerTz = 'Europe/Madrid';
+/** Hora del servidor en la zona horaria del router, con el mismo formato que el log ("YYYY-MM-DD HH:MM:SS"). */
+const nowTime = () => {
+  try { return new Date().toLocaleString('sv-SE', { timeZone: routerTz, hour12: false }); }
+  catch { return new Date().toLocaleString('sv-SE', { hour12: false }); }
+};
 /** El log de RouterOS puede omitir la fecha en las entradas de hoy: se completa con la fecha del router. */
 const fullTime = (t: string) => (/^\d\d:\d\d:\d\d$/.test(t ?? '') ? `${routerDate} ${t}` : String(t ?? ''));
 
 async function loadRules() {
   const [raw, clock] = await Promise.all([router.run(['/ip/firewall/raw/print']), router.run(['/system/clock/print']).catch(() => [])]);
   if (clock[0]?.date) routerDate = clock[0].date;
+  if (clock[0]?.['time-zone-name']) routerTz = clock[0]['time-zone-name'];
   rules = raw.filter((r) => r.action === 'drop' && r.dynamic !== 'true').map((r) => ({
     id: r['.id'], comment: r.comment ?? '', prefix: (r['log-prefix'] ?? '').trim(), log: r.log === 'true', disabled: r.disabled === 'true',
   }));
@@ -75,8 +82,8 @@ function parseEvent(time: string, msg: string, m: RegExpExecArray): Ev {
   };
 }
 
-function ingest(t: string, message: string) {
-  const time = fullTime(t);
+/** t: hora ya completa ("YYYY-MM-DD HH:MM:SS"); id: .id de la entrada del log del router. */
+function ingest(time: string, message: string, id?: string) {
   const m = LINE.exec(message ?? '');
   if (!m) return;
   const rule = byPrefix.get(m[1].trim());
@@ -97,8 +104,9 @@ function ingest(t: string, message: string) {
   bump((r.ifaces ??= {}), m[3], 20);
   bump((r.srcPorts ??= {}), src.port ? `${proto}/${src.port}` : undefined, 200);
   const ev = parseEvent(time, message, m);
+  if (id) ev.id = id;
   const evs = (r.events ??= []);
-  if (!evs.some((e) => e.time === ev.time && e.msg === ev.msg)) { evs.push(ev); if (evs.length > MAX_EVENTS) evs.splice(0, evs.length - MAX_EVENTS); }
+  if (!evs.some((e) => (id && e.id === id && e.msg === ev.msg) || (e.time === ev.time && e.msg === ev.msg))) { evs.push(ev); if (evs.length > MAX_EVENTS) evs.splice(0, evs.length - MAX_EVENTS); }
   rows.set(key, r);
   if (time > lastTime) lastTime = time;
   dirty = true;
@@ -117,13 +125,17 @@ async function follow() {
   following = true;
   try {
     await loadRules();
+    // Lo que quede en la memoria del log: con la hora del router, saltando lo ya guardado (por .id del log o por hora)
     const since = lastTime;
+    const seen = new Set<string>();
+    for (const r of rows.values()) for (const e of r.events ?? []) if (e.id) seen.add(`${e.id}|${e.msg}`);
     for (const l of await router.run(['/log/print', '?topics=firewall,info'])) {
-      if (fullTime(l.time) > since) ingest(l.time, l.message);
+      if (seen.has(`${l['.id']}|${l.message}`)) continue;
+      if (fullTime(l.time) > since) ingest(fullTime(l.time), l.message, l['.id']);
     }
     const stream = await router.stream(['/log/print', '=follow-only='], (err, d) => {
       if (err) { followErr = err.message; following = false; stream?.stop().catch(() => {}); setTimeout(follow, 15_000); return; }
-      for (const l of rowsOf(d)) if (String(l.topics ?? '').includes('firewall')) ingest(l.time, l.message);
+      for (const l of rowsOf(d)) if (String(l.topics ?? '').includes('firewall')) ingest(nowTime(), l.message, l['.id']);
     });
     followErr = '';
   } catch (e: any) {
@@ -234,7 +246,8 @@ export async function dropRoutes(app: FastifyInstance) {
         const m = LINE.exec(msg);
         if (!m || m[1].trim() !== r.prefix) continue;
         const time = fullTime(l.time);
-        if (!events.some((e) => e.time === time && e.msg === msg)) events.push(parseEvent(time, msg, m));
+        if (events.some((e) => (e.id && e.id === l['.id'] && e.msg === msg) || (e.time === time && e.msg === msg))) continue;
+        const ev = parseEvent(time, msg, m); ev.id = l['.id']; events.push(ev);
       }
     } catch (e: any) { logErr = e?.message ?? String(e); }
     events.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
