@@ -28,6 +28,8 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [hideLocal, setHideLocal] = useState(false);
+  const [hideAbuse, setHideAbuse] = useState(false);
+  const [hideTrusted, setHideTrusted] = useState(false);
   const [busy, setBusy] = useState(false);
   const hosts = useHosts(true);
   const lists = useIpLists();
@@ -51,9 +53,11 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
     return data.rows.filter((r) => (!hideLocal || !isLocal(r.ip))
+      && (!hideAbuse || !/abuseip/i.test(`${r.ruleComment} ${r.prefix}`))
+      && (!hideTrusted || lists.entries[r.ip]?.status !== 'trusted')
       && (!s || [r.ip, r.ruleComment, r.purpose, ...Object.keys(r.ports), hosts.byIp.get(r.ip)?.alias ?? ''].some((v) => v.toLowerCase().includes(s))));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.rows, q, hideLocal, hosts]);
+  }, [data.rows, q, hideLocal, hideAbuse, hideTrusted, hosts, lists]);
 
   const pub = useMemo(() => [...new Set(rows.map((r) => r.ip))].filter((ip) => !isLocal(ip)).slice(0, 300),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -79,6 +83,8 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
         <h3>Historial de IPs bloqueadas (drop) {data.following && <span className="live">● en vivo</span>}</h3>
         <input placeholder="Filtrar IP, regla, puerto…" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="inline"><input type="checkbox" checked={hideLocal} onChange={(e) => setHideLocal(e.target.checked)} />Ocultar redes locales</label>
+        <label className="inline"><input type="checkbox" checked={hideAbuse} onChange={(e) => setHideAbuse(e.target.checked)} />Ocultar reglas AbuseIP</label>
+        <label className="inline"><input type="checkbox" checked={hideTrusted} onChange={(e) => setHideTrusted(e.target.checked)} />Ocultar confiables</label>
         <span className="muted">{rows.length}/{data.rows.length}</span>
         {!readOnly && <button onClick={clear}>Vaciar</button>}
       </div>
