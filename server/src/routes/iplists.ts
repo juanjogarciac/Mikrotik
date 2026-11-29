@@ -7,15 +7,16 @@ import { audit } from '../audit.js';
 
 /**
  * Listas de IPs de la app (no tocan el router): confiables, no confiables y peligrosas.
- * "Peligrosa" se asigna automáticamente cuando AbuseIPDB devuelve una puntuación >= ABUSE_THRESHOLD.
+ * Una IP pasa a "no confiable" automáticamente si AbuseIPDB devuelve una puntuación >= ABUSE_THRESHOLD
+ * (salvo que se haya marcado a mano como confiable).
  * Persistencia en DATA_DIR/iplists.json.
  */
-export type Status = 'trusted' | 'untrusted' | 'dangerous';
+export type Status = 'trusted' | 'untrusted';
 interface Abuse { score: number; reports: number; country?: string; isp?: string; domain?: string; usage?: string; lastReported?: string; whitelisted?: boolean; checkedAt: number }
 interface Entry { status: Status; note?: string; at: number; abuse?: Abuse }
 
-const STATUSES = new Set<Status>(['trusted', 'untrusted', 'dangerous']);
-const ABUSE_THRESHOLD = 25;
+const STATUSES = new Set<Status>(['trusted', 'untrusted']);
+const ABUSE_THRESHOLD = 75;
 const CHECK_TTL = 24 * 3600_000;
 const DAILY_LIMIT = 900; // el plan gratuito permite 1000/día; se deja margen para las consultas manuales
 
@@ -33,9 +34,14 @@ const ipOf = (v: string) => {
   return v;
 };
 
+/** Clave de AbuseIPDB: variable ABUSEIPDB_KEY o, si no, el archivo DATA_DIR/abuseipdb.key. */
+let fileKey = '';
+const loadFileKey = () => readFile(join(config.dataDir, 'abuseipdb.key'), 'utf8').then((k) => { fileKey = k.trim(); }).catch(() => { fileKey = ''; });
+const apiKey = (): string => process.env.ABUSEIPDB_KEY || fileKey;
+
 async function abuseCheck(ip: string): Promise<Abuse> {
-  const key = process.env.ABUSEIPDB_KEY;
-  if (!key) throw Object.assign(new Error('Falta ABUSEIPDB_KEY en la configuración'), { statusCode: 501 });
+  const key = apiKey();
+  if (!key) throw Object.assign(new Error('Falta la clave de AbuseIPDB (ABUSEIPDB_KEY o /data/abuseipdb.key)'), { statusCode: 501 });
   const r = await fetch(`https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(ip)}&maxAgeInDays=90`, {
     headers: { Key: key, Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
   });
@@ -61,9 +67,9 @@ const fresh = (ip: string) => { const a = entries[ip]?.abuse ?? checks[ip]; retu
 
 /** Guarda el resultado; si es positivo la IP pasa a "peligrosa". */
 function apply(ip: string, abuse: Abuse) {
-  if (abuse.score >= ABUSE_THRESHOLD) {
-    const was = entries[ip]?.status === 'dangerous';
-    entries[ip] = { ...entries[ip], status: 'dangerous', at: was ? entries[ip].at : Date.now(), abuse };
+  if (abuse.score >= ABUSE_THRESHOLD && entries[ip]?.status !== 'trusted') {
+    const was = entries[ip]?.status === 'untrusted';
+    entries[ip] = { ...entries[ip], status: 'untrusted', at: was ? entries[ip].at : Date.now(), abuse };
     delete checks[ip];
   } else if (entries[ip]) entries[ip].abuse = abuse;
   else checks[ip] = abuse;
@@ -103,8 +109,18 @@ async function pump() {
 
 export async function ipListRoutes(app: FastifyInstance) {
   try { const j = JSON.parse(await readFile(file(), 'utf8')); entries = j.entries ?? {}; checks = j.checks ?? {}; } catch { /* vacío */ }
+  // "peligrosa" ya no existe (se asignaba automáticamente con el umbral antiguo): se reevalúa con el actual
+  let migrated = false;
+  for (const [ip, e] of Object.entries(entries)) {
+    if (STATUSES.has(e.status)) continue;
+    migrated = true;
+    if (e.abuse && e.abuse.score < ABUSE_THRESHOLD) { checks[ip] = e.abuse; delete entries[ip]; } else e.status = 'untrusted';
+  }
+  if (migrated) await save();
+  await loadFileKey();
+  setInterval(loadFileKey, 60_000).unref(); // recoge la clave si se añade o cambia sin reiniciar
 
-  app.get('/api/iplists', async () => ({ entries, checks, abuseEnabled: !!process.env.ABUSEIPDB_KEY, threshold: ABUSE_THRESHOLD }));
+  app.get('/api/iplists', async () => ({ entries, checks, abuseEnabled: !!apiKey(), threshold: ABUSE_THRESHOLD }));
 
   // Poner en una lista (status) o quitar de todas (status null)
   app.put<{ Params: { ip: string }; Body: { status?: Status | null; note?: string } }>('/api/iplists/:ip', async (req) => {
@@ -127,7 +143,7 @@ export async function ipListRoutes(app: FastifyInstance) {
     const ip = ipOf(req.params.ip);
     const abuse = fresh(ip) ?? await abuseCheck(ip);
     const positive = abuse.score >= ABUSE_THRESHOLD;
-    if (positive && entries[ip]?.status !== 'dangerous') audit(req, 'iplist', ip, { status: 'dangerous', score: abuse.score });
+    if (positive && !entries[ip]) audit(req, 'iplist', ip, { status: 'untrusted', score: abuse.score });
     apply(ip, abuse);
     await save();
     return { abuse, positive, entry: entries[ip] ?? null };
@@ -138,7 +154,7 @@ export async function ipListRoutes(app: FastifyInstance) {
     const ips = [...new Set((req.body?.ips ?? []).map(String))].filter((ip) => isIP(ip) && isPublic(ip)).slice(0, 100);
     const results: Record<string, Abuse> = {};
     let pending = 0;
-    if (process.env.ABUSEIPDB_KEY) {
+    if (apiKey()) {
       for (const ip of ips) {
         const a = fresh(ip);
         if (a) results[ip] = a;
@@ -146,6 +162,6 @@ export async function ipListRoutes(app: FastifyInstance) {
       }
       void pump();
     }
-    return { results, pending, entries, enabled: !!process.env.ABUSEIPDB_KEY, quota: { used, limit: DAILY_LIMIT } };
+    return { results, pending, entries, enabled: !!apiKey(), quota: { used, limit: DAILY_LIMIT } };
   });
 }

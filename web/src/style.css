@@ -78,7 +78,15 @@ tr.dir-in:hover td { background:rgba(248,81,73,.14); } tr.dir-out:hover td { bac
 .ipbtns { display:inline-flex; gap:2px; } button.icon { margin:0; padding:2px 6px; font-size:13px; line-height:1.2; filter:grayscale(1); opacity:.55; }
 button.icon:hover { opacity:1; filter:none; } button.icon.on-ok { filter:none; opacity:1; border-color:var(--ok); background:#12261a; } button.icon.on-bad { filter:none; opacity:1; border-color:var(--bad); background:#3d1418; }
 .badge { display:inline-block; padding:1px 7px; border-radius:10px; font-size:11px; margin-right:6px; border:1px solid var(--line); }
-.badge.st-trusted { color:#7ee787; border-color:var(--ok); } .badge.st-untrusted { color:#e3b341; border-color:#9e6a03; } .badge.st-dangerous { color:#fff; background:var(--bad); border-color:var(--bad); }
+.badge.st-trusted { color:#7ee787; border-color:var(--ok); } .badge.st-untrusted { color:#ffaba8; border-color:var(--bad); }
 a.abuse { font-size:12px; } a.abuse.bad { color:var(--bad); font-weight:600; } a.abuse.ok { color:var(--mut); }
-tr.st-row-dangerous td { background:rgba(248,81,73,.10); } tr.st-row-trusted td { background:rgba(63,185,80,.05); }
+tr.st-row-untrusted td { background:rgba(248,81,73,.08); } tr.st-row-trusted td { background:rgba(63,185,80,.05); }
 a.abuse.warn { color:#e3b341; }
+
+/* ---- escaneo de puertos ---- */
+td .ports { display:inline-flex; flex-wrap:wrap; gap:4px; white-space:normal; }
+.port { font-size:12px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:#0d1117; }
+.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin-bottom:10px; }
+.tabs button { margin:0; border:1px solid transparent; border-bottom:none; border-radius:6px 6px 0 0; background:transparent; color:var(--mut); }
+.tabs button:hover { color:var(--text); border-color:transparent; }
+.tabs button.active { background:var(--bg); color:var(--text); border-color:var(--line); margin-bottom:-1px; }

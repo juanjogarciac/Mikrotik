@@ -154,22 +154,26 @@ export function Traffic() {
 interface TorchRow { src: string; dst: string; proto: string; sport?: string; dport?: string; tx: number; rx: number; }
 interface IpSummary { ip: string; conns: number; peers: number; bits: number }
 
-/** Resumen por IP de todas las conexiones vistas durante la sesión de Torch. */
-function summarize(seen: Map<string, TorchRow & { peak: number }>, n = 25): IpSummary[] {
+type TorchDir = 'out' | 'in';
+
+/**
+ * Resumen por IP de las conexiones vistas durante la sesión de Torch.
+ * 'out' (saliente) = la IP aparece como destino; 'in' (entrante) = la IP aparece como origen.
+ */
+function summarize(seen: Map<string, TorchRow & { peak: number }>, dir: TorchDir, keep: (ip: string) => boolean, n = 25): IpSummary[] {
   const m = new Map<string, { conns: number; peers: Set<string>; bits: number }>();
   for (const c of seen.values()) {
-    for (const [ip, peer] of [[c.src, c.dst], [c.dst, c.src]]) {
-      if (!ip) continue;
-      const o = m.get(ip) ?? { conns: 0, peers: new Set<string>(), bits: 0 };
-      o.conns++; if (peer) o.peers.add(peer); o.bits += c.peak;
-      m.set(ip, o);
-    }
+    const [ip, peer] = dir === 'out' ? [c.dst, c.src] : [c.src, c.dst];
+    if (!ip || !keep(ip)) continue;
+    const o = m.get(ip) ?? { conns: 0, peers: new Set<string>(), bits: 0 };
+    o.conns++; if (peer) o.peers.add(peer); o.bits += c.peak;
+    m.set(ip, o);
   }
   return [...m].map(([ip, o]) => ({ ip, conns: o.conns, peers: o.peers.size, bits: o.bits }))
     .sort((a, b) => b.conns - a.conns || b.bits - a.bits).slice(0, n);
 }
 
-function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<typeof useHosts>['byIp'] }) {
+function TorchSummary({ rows, byIp, running, dir }: { rows: IpSummary[]; byIp: ReturnType<typeof useHosts>['byIp']; running: boolean; dir: TorchDir }) {
   const pub = useMemo(() => rows.map((r) => r.ip).filter((ip) => !isPrivateIp(ip) && !byIp.has(ip)), [rows, byIp]);
   const info = useIpInfo(pub);
   const lists = useIpLists();
@@ -184,16 +188,16 @@ function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<type
     };
   });
   return (
-    <div className="card">
-      <h3 style={{ marginTop: 0 }}>IPs con más conexiones</h3>
+    <div>
       <div className="muted small" style={{ marginBottom: 8 }}>
-        Conexiones distintas (origen, destino, protocolo y puertos) vistas mientras Torch estaba en marcha. País, ISP y organización desde ipwho.is; Abuse Confidence Score desde AbuseIPDB (solo IPs públicas).
+        {dir === 'out' ? 'Saliente: la IP es el destino de las conexiones (IPs a las que se envía tráfico). ' : 'Entrante: la IP es el origen de las conexiones (IPs que envían tráfico). '}
+        Conexiones distintas (origen, destino, protocolo y puertos) vistas desde que se inició Torch. Bandwidth = suma del pico de cada conexión. País, ISP y organización desde ipwho.is; Abuse Confidence Score desde AbuseIPDB (solo IPs públicas).
       </div>
-      <DataTable rows={data} rowKey={(r) => r.ip} initial={{ key: 'conns', dir: -1 }} empty="Sin datos"
+      <DataTable rows={data} rowKey={(r) => r.ip} initial={{ key: 'conns', dir: -1 }} empty={running ? 'Esperando datos…' : 'Pulsa Iniciar'}
         columns={[
           { key: 'ip', label: 'IP', render: (r) => <IpName value={r.ip} byIp={byIp} /> },
-          { key: 'conns', label: 'Conexiones' }, { key: 'peers', label: 'IPs distintas' },
-          { key: 'bits', label: 'Tráfico (suma de picos)', render: (r) => fmtBits(r.bits) },
+          { key: 'conns', label: 'Conexiones' }, { key: 'peers', label: dir === 'out' ? 'Orígenes distintos' : 'Destinos distintos' },
+          { key: 'bits', label: 'Bandwidth', render: (r) => fmtBits(r.bits) },
           { key: '_country', label: 'País' }, { key: '_isp', label: 'ISP' },
           { key: '_org', label: 'Organización', render: (r) => <>{r._org}{r._asn ? <span className="muted small"> AS{r._asn}</span> : null}</> },
           { key: '_abuse', label: 'Abuse score', get: (r) => (lists.entries[r.ip]?.abuse ?? lists.checks[r.ip])?.score, render: (r) => (pub.includes(r.ip) ? <AbuseScore ip={r.ip} lists={lists} pending /> : null) },
@@ -204,16 +208,16 @@ function TorchSummary({ rows, byIp }: { rows: IpSummary[]; byIp: ReturnType<type
   );
 }
 
-export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (path: string) => void }) {
+export function Torch({ onGoto }: { readOnlyApp: boolean; onGoto: (path: string) => void }) {
   const [ifaces, setIfaces] = useState<string[]>([]);
   const [iface, setIface] = useState('');
   const [f, setF] = useState({ src: '', dst: '', port: 'any', proto: 'any' });
   const [text, setText] = useState('');
   const [running, setRunning] = useState(false);
-  const [rows, setRows] = useState<TorchRow[]>([]);
-  const [summary, setSummary] = useState<IpSummary[] | null>(null);
+  const [tick, setTick] = useState(0);
+  const [tab, setTab] = useState<TorchDir>('out');
+  const [showLocal, setShowLocal] = useState(true);
   const [err, setErr] = useState('');
-  const [msg, setMsg] = useState('');
   const ws = useRef<ReturnType<typeof openWS> | undefined>(undefined);
   const seen = useRef(new Map<string, TorchRow & { peak: number }>());
   const aliases = useIfAliases();
@@ -231,37 +235,42 @@ export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (
           const tot = (r.rx || 0) + (r.tx || 0);
           if (!o || tot > o.peak) seen.current.set(k, { ...r, peak: Math.max(tot, o?.peak ?? 0) });
         }
-        setRows(data);
       }
     });
     return () => ws.current?.close();
   }, []);
 
+  // resumen en vivo: se recalcula cada 3 s mientras Torch está en marcha
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setTick((n) => n + 1), 3000);
+    return () => clearInterval(t);
+  }, [running]);
+
   const start = () => {
-    setErr(''); setSummary(null); seen.current.clear();
+    setErr(''); seen.current.clear(); setTick((n) => n + 1);
     ws.current?.send({ type: 'torch', interface: iface, ...f }); setRunning(true);
   };
   const stop = () => {
     ws.current?.send({ type: 'stop', id: 'torch' }); setRunning(false);
-    setSummary(summarize(seen.current));
+    setTick((n) => n + 1);
   };
 
+  // resúmenes por sentido, aplicando el filtro de redes locales y el de texto antes de quedarnos con el top
   const shown = useMemo(() => {
     const q = text.trim().toLowerCase();
-    const al = (ip: string) => hosts.byIp.get(ip)?.alias ?? '';
-    return rows.filter((r) => !q || [...Object.values(r), al(r.src), al(r.dst)].some((v) => String(v).toLowerCase().includes(q)));
-  }, [rows, text, hosts]);
-
-  const block = async (ip: string) => {
-    if (!confirm(`Añadir ${ip} a la lista "blocked" durante 1 día?\n\nNecesitas una regla DROP que use esa lista (Firewall → FW rules) para que bloquee de verdad.`)) return;
-    try { await api('/api/r/address-list', { method: 'POST', body: { list: 'blocked', address: ip, timeout: '1d', comment: 'bloqueado desde la app' } }); setMsg(`${ip} añadida a "blocked"`); }
-    catch (e: any) { setErr(e.message); }
-  };
+    const keep = (ip: string) => {
+      if (!showLocal && (isPrivateIp(ip) || hosts.byIp.has(ip) || hosts.own.has(ip))) return false;
+      return !q || [ip, hosts.byIp.get(ip)?.alias ?? ''].some((v) => v.toLowerCase().includes(q));
+    };
+    return { out: summarize(seen.current, 'out', keep), in: summarize(seen.current, 'in', keep) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick, text, showLocal, hosts]);
 
   return (
     <div>
       <h2>Análisis de tráfico (Torch)</h2>
-      {err && <div className="error">{err}</div>}{msg && <div className="ok">{msg}</div>}
+      {err && <div className="error">{err}</div>}
       <div className="card form"><div className="grid">
         <label>Interfaz<select value={iface} onChange={(e) => setIface(e.target.value)}>{ifaces.map((i) => <option key={i} value={i}>{ifText(aliases, i)}</option>)}</select></label>
         <label>Origen<input placeholder="0.0.0.0/0" value={f.src} onChange={(e) => setF({ ...f, src: e.target.value })} /></label>
@@ -270,20 +279,17 @@ export function Torch({ readOnlyApp, onGoto }: { readOnlyApp: boolean; onGoto: (
         <label>Protocolo<input value={f.proto} onChange={(e) => setF({ ...f, proto: e.target.value })} /></label>
       </div>
         <div className="actions">{running ? <button className="danger" onClick={stop}>■ Parar</button> : <button className="primary" onClick={start} disabled={!iface}>▶ Iniciar</button>}
-          <input placeholder="Filtrar resultados…" value={text} onChange={(e) => setText(e.target.value)} />
+          <input placeholder="Filtrar IP o alias…" value={text} onChange={(e) => setText(e.target.value)} />
+          <label className="inline"><input type="checkbox" checked={showLocal} onChange={(e) => setShowLocal(e.target.checked)} />Ver redes locales</label>
           <button onClick={() => onGoto('/firewall/fw-filter')}>Ir a reglas</button></div></div>
-      {!running && summary && <TorchSummary rows={summary} byIp={hosts.byIp} />}
-      {!running && summary && <h3>Últimas conexiones capturadas</h3>}
-      <DataTable rows={shown.slice(0, 200)} initial={{ key: '_tot', dir: -1 }} empty={running ? 'Esperando datos…' : 'Pulsa Iniciar'}
-        columns={[
-          { key: 'src', label: 'Origen', render: (r) => <IpName value={r.src} byIp={hosts.byIp} /> },
-          { key: 'dst', label: 'Destino', render: (r) => <IpName value={r.dst} byIp={hosts.byIp} /> },
-          { key: 'proto', label: 'Proto' },
-          { key: 'dport', label: 'Puertos', render: (r) => <>{r.sport ?? ''}{r.sport && r.dport ? ' → ' : ''}{r.dport ?? ''}</> },
-          { key: 'rx', label: 'RX', render: (r) => fmtBits(r.rx) }, { key: 'tx', label: 'TX', render: (r) => fmtBits(r.tx) },
-          { key: '_tot', label: 'Total', get: (r) => r.rx + r.tx, render: (r) => fmtBits(r.rx + r.tx) },
-          { key: '_a', label: '', sortable: false, render: (r) => (!readOnlyApp && r.src ? <><button onClick={() => block(r.src)} title="Bloquear origen">Bloq. origen</button><button onClick={() => block(r.dst)} title="Bloquear destino">Bloq. destino</button></> : null) },
-        ]} />
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>IPs con más conexiones {running && <span className="live">● en vivo</span>}</h3>
+        <div className="tabs">
+          <button className={tab === 'out' ? 'active' : ''} onClick={() => setTab('out')}>▲ Saliente (IP destino) <span className="muted small">{shown.out.length}</span></button>
+          <button className={tab === 'in' ? 'active' : ''} onClick={() => setTab('in')}>▼ Entrante (IP origen) <span className="muted small">{shown.in.length}</span></button>
+        </div>
+        <TorchSummary key={tab} rows={shown[tab]} byIp={hosts.byIp} running={running} dir={tab} />
+      </div>
     </div>
   );
 }

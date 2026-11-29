@@ -4,16 +4,16 @@ import { IpName } from './aliases';
 import { useHosts, useIpInfo } from './lookup';
 import { DataTable } from './sort';
 
-/** Listas de IPs de la app: confiables, no confiables y peligrosas (AbuseIPDB). No tocan el router. */
-export type Status = 'trusted' | 'untrusted' | 'dangerous';
+/** Listas de IPs de la app: confiables y no confiables (con AbuseIPDB). No tocan el router. */
+export type Status = 'trusted' | 'untrusted';
 export interface Abuse { score: number; reports: number; country?: string; isp?: string; domain?: string; usage?: string; lastReported?: string; whitelisted?: boolean; checkedAt: number }
 export interface Entry { status: Status; note?: string; at: number; abuse?: Abuse }
 interface State { entries: Record<string, Entry>; checks: Record<string, Abuse>; abuseEnabled: boolean; threshold: number }
 
-export const STATUS_LABEL: Record<Status, string> = { trusted: 'Confiable', untrusted: 'No confiable', dangerous: 'Peligrosa' };
+export const STATUS_LABEL: Record<Status, string> = { trusted: 'Confiable', untrusted: 'No confiable' };
 const abuseUrl = (ip: string) => `https://www.abuseipdb.com/check/${encodeURIComponent(ip)}`;
 
-let state: State = { entries: {}, checks: {}, abuseEnabled: false, threshold: 25 };
+let state: State = { entries: {}, checks: {}, abuseEnabled: false, threshold: 75 };
 let loaded = false;
 const subs = new Set<() => void>();
 const notify = () => { state = { ...state }; subs.forEach((f) => f()); };
@@ -70,6 +70,7 @@ export function useAbuse(ips: string[]) {
 export function AbuseScore({ ip, lists, pending }: { ip: string; lists: State; pending?: boolean }) {
   const ab = lists.entries[ip]?.abuse ?? lists.checks[ip];
   if (!ab) return pending && lists.abuseEnabled ? <span className="muted">…</span> : null;
+  if (!ab.score) return null; // 0 % = limpia: no se muestra nada
   return <a href={abuseUrl(ip)} target="_blank" rel="noreferrer" className={'abuse ' + (ab.score >= lists.threshold ? 'bad' : ab.score > 0 ? 'warn' : 'ok')}
     title={`AbuseIPDB: ${ab.score}% · ${ab.reports} reportes${ab.usage ? ' · ' + ab.usage : ''}${ab.domain ? ' · ' + ab.domain : ''} · comprobado ${new Date(ab.checkedAt).toLocaleString()}`}>
     {ab.score}%{ab.reports ? <span className="muted small"> · {ab.reports} rep.</span> : null}</a>;
@@ -90,7 +91,7 @@ export function IpListButtons({ ip, lists }: { ip: string; lists: State }) {
       <button className={'icon' + (cur === 'trusted' ? ' on-ok' : '')} onClick={() => toggle('trusted')} title={cur === 'trusted' ? 'Quitar de confiables' : 'Confiar'}>👍</button>
       <button className={'icon' + (cur === 'untrusted' ? ' on-bad' : '')} onClick={() => toggle('untrusted')} title={cur === 'untrusted' ? 'Quitar de no confiables' : 'Desconfiar'}>👎</button>
       <button className="icon" onClick={investigate} disabled={busy}
-        title={lists.abuseEnabled ? 'Investigar en AbuseIPDB (si sale positiva se marca como peligrosa)' : 'Abrir en AbuseIPDB (configura ABUSEIPDB_KEY para comprobarlo automáticamente)'}>{busy ? '…' : '🔍'}</button>
+        title={lists.abuseEnabled ? 'Investigar en AbuseIPDB (con puntuación alta pasa a no confiable)' : 'Abrir en AbuseIPDB (configura ABUSEIPDB_KEY para comprobarlo automáticamente)'}>{busy ? '…' : '🔍'}</button>
     </span>
   );
 }
@@ -102,58 +103,61 @@ export function IpStatusBadge({ ip, lists, showStatus = true, showScore = true }
   return (
     <span className="nowrap">
       {e && showStatus && <span className={`badge st-${e.status}`}>{STATUS_LABEL[e.status]}</span>}
-      {ab && showScore && <a href={abuseUrl(ip)} target="_blank" rel="noreferrer" className={'abuse ' + (ab.score >= lists.threshold ? 'bad' : 'ok')}
+      {ab && ab.score > 0 && showScore && <a href={abuseUrl(ip)} target="_blank" rel="noreferrer" className={'abuse ' + (ab.score >= lists.threshold ? 'bad' : 'ok')}
         title={`AbuseIPDB: ${ab.score}% · ${ab.reports} reportes${ab.usage ? ' · ' + ab.usage : ''} · comprobado ${new Date(ab.checkedAt).toLocaleString()}`}>
         {ab.score}%{ab.reports ? ` · ${ab.reports} rep.` : ''}</a>}
     </span>
   );
 }
 
-/** Página "Listas": gestionar las IPs confiables, no confiables y peligrosas. */
+/** Página "Listas": gestionar las IPs confiables y no confiables. */
 export function ListsPage() {
   const lists = useIpLists();
   const hosts = useHosts(true);
-  const [tab, setTab] = useState<Status>('untrusted');
+  const [tab, setTab] = useState<Status | 'all'>('all'); // arranca sin filtro
+  const [addTo, setAddTo] = useState<Status>('untrusted');
   const [add, setAdd] = useState('');
   const [err, setErr] = useState('');
   useEffect(() => { reload().catch((e) => setErr(e.message)); }, []);
 
   const all = Object.entries(lists.entries);
   const count = (s: Status) => all.filter(([, e]) => e.status === s).length;
-  const rows = useMemo(() => all.filter(([, e]) => e.status === tab).map(([ip, e]) => ({ ip, ...e })), [lists, tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => all.filter(([, e]) => tab === 'all' || e.status === tab).map(([ip, e]) => ({ ip, ...e })), [lists, tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const info = useIpInfo(rows.map((r) => r.ip));
   useAbuse(useMemo(() => rows.map((r) => r.ip), [rows]));
 
   const addIp = async () => {
     const ip = add.trim();
     if (!ip) return;
-    try { await setIpStatus(ip, tab); setAdd(''); setErr(''); } catch (e: any) { setErr(e.message); }
+    try { await setIpStatus(ip, tab === 'all' ? addTo : tab); setAdd(''); setErr(''); } catch (e: any) { setErr(e.message); }
   };
-  const move = (ip: string, s: string) => setIpStatus(ip, s ? (s as Status) : null).catch((e) => setErr(e.message));
 
   return (
     <div>
       <div className="toolbar">
         <h2>Listas de IPs <span className="muted small">· solo en la app, no modifican el router</span></h2>
-        <div className="seg">{(['trusted', 'untrusted', 'dangerous'] as Status[]).map((s) =>
+        <div className="seg"><button className={tab === 'all' ? 'on' : ''} onClick={() => setTab('all')}>Todas ({all.length})</button>{(['trusted', 'untrusted'] as Status[]).map((s) =>
           <button key={s} className={tab === s ? 'on' : ''} onClick={() => setTab(s)}>{STATUS_LABEL[s]} ({count(s)})</button>)}</div>
       </div>
       {err && <div className="error">{err}</div>}
       <div className="card">
         <div className="toolbar" style={{ marginBottom: 0 }}>
-          <input placeholder="Añadir IP a esta lista…" value={add} onChange={(e) => setAdd(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addIp()} />
-          <button className="primary" onClick={addIp}>+ Añadir a {STATUS_LABEL[tab]}</button>
+          <input placeholder="Añadir IP…" value={add} onChange={(e) => setAdd(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addIp()} />
+          {tab === 'all' && <select value={addTo} onChange={(e) => setAddTo(e.target.value as Status)}>
+            {(['trusted', 'untrusted'] as Status[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>}
+          <button className="primary" onClick={addIp}>+ Añadir a {STATUS_LABEL[tab === 'all' ? addTo : tab]}</button>
           <span className="spacer" />
           <span className="muted small">
             {lists.abuseEnabled
-              ? `Las IPs públicas se consultan solas en AbuseIPDB (caché 24 h); con puntuación ≥ ${lists.threshold}% pasan a «Peligrosa». 🔍 fuerza la consulta.`
-              : '🔍 abre la ficha en abuseipdb.com. Para comprobarlo automáticamente y marcar peligrosas, configura ABUSEIPDB_KEY.'}
+              ? `Las IPs públicas se consultan solas en AbuseIPDB (caché 24 h); con puntuación ≥ ${lists.threshold}% pasan a «No confiable» (salvo las marcadas como confiables). 👍/👎 de nuevo quita la IP de la lista; 🔍 fuerza la consulta.`
+              : '🔍 abre la ficha en abuseipdb.com. Para comprobarlo automáticamente, configura la clave de AbuseIPDB.'}
           </span>
         </div>
       </div>
       <DataTable rows={rows} rowKey={(r) => r.ip} initial={{ key: 'at', dir: -1 }} empty="No hay IPs en esta lista"
         columns={[
           { key: 'ip', label: 'IP', render: (r) => <IpName value={r.ip} byIp={hosts.byIp} /> },
+          { key: 'status', label: 'Lista', render: (r) => <span className={`badge st-${r.status}`}>{STATUS_LABEL[r.status]}</span> },
           { key: '_geo', label: 'País · ISP', get: (r) => info.get(r.ip)?.country ?? '', render: (r) => {
             const g = info.get(r.ip);
             return g?.private ? 'red local' : g?.country ? `${g.flag ?? ''} ${g.country} · ${g.isp || g.org || ''}` : '';
@@ -162,10 +166,6 @@ export function ListsPage() {
           { key: 'at', label: 'Añadida', render: (r) => new Date(r.at).toLocaleString() },
           { key: '_a', label: '', sortable: false, render: (r) => <span className="nowrap">
             <IpListButtons ip={r.ip} lists={lists} />
-            <select value={r.status} onChange={(e) => move(r.ip, e.target.value)} title="Mover a otra lista">
-              {(['trusted', 'untrusted', 'dangerous'] as Status[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-              <option value="">— quitar —</option>
-            </select>
           </span> },
         ]} />
     </div>

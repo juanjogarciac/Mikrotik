@@ -37,8 +37,8 @@ export const RESOURCES: ResourceDef[] = [
 
   {
     key: 'dhcp-lease', group: 'DHCP', title: 'Leases', refresh: 10000, toggle: true,
-    columns: ['address', 'mac-address', '_vendor', 'host-name', 'status', 'expires-after', 'server', 'comment'],
-    labels: { _vendor: 'Fabricante' }, enrich: { mac: 'mac-address' },
+    columns: ['address', 'mac-address', '_vendor', 'host-name', 'status', 'expires-after', 'server', 'comment', '_ports'],
+    labels: { _vendor: 'Fabricante', _ports: 'Puertos abiertos (servicio)' }, enrich: { mac: 'mac-address' },
     grouping: { group: (r) => (r.dynamic === 'true' ? 'Dinámicas' : 'Fijas'), groupOrder: ['Fijas', 'Dinámicas'] },
     fields: [{ name: 'address', label: 'IP' }, { name: 'mac-address', label: 'MAC' }, { name: 'server', label: 'Servidor' }, { name: 'comment', label: 'Comentario' }],
   },

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, list } from './api';
 import { isPrivateIp, normMac, stripPort, useHosts, useIpInfo, useMacInfo } from './lookup';
 import { IfName, IpName, ipAlias, ifText, useIfAliases } from './aliases';
+import { PortScanBar, portsText, usePortScan } from './portscan';
 import type { ResourceDef } from './resources';
 import { Th, compare, sortRows, useSort } from './sort';
 
@@ -39,6 +40,8 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
   const useIps = def.columns.some((c) => IP_COLS.has(c)) && def.key !== 'dhcp-lease';
   const hosts = useHosts(!!def.enrich || useIps);
   const ifAliases = useIfAliases();
+  const isLeases = def.key === 'dhcp-lease';
+  const scan = usePortScan(isLeases);
   const unique = (xs: string[], n: number) => [...new Set(xs.filter(Boolean))].slice(0, n);
   const publicCandidates = useMemo(
     () => (ipField ? unique(rows.map((r) => stripPort(String(r[ipField] ?? ''))).filter((ip) => !hosts.byIp.has(ip)), 150) : []),
@@ -57,6 +60,7 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
       const o = { ...r };
       // alias (interfaces y equipos del lease) también buscables con el filtro
       if (r.interface) o._iface = ifText(ifAliases, r.interface);
+      if (isLeases && r.address) o._ports = portsText(scan.results[r.address]);
       if (useIps) o._aliases = def.columns.filter((c) => IP_COLS.has(c)).map((c) => ipAlias(hosts.byIp, r[c])).filter(Boolean).join(' ');
       if (def.key === 'connections' && r['src-address']) {
         const src = stripPort(String(r['src-address']));
@@ -86,7 +90,7 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
       return o;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, hosts, ipInfo.size, macInfo.size, def.enrich, ifAliases, useIps]);
+  }, [rows, hosts, ipInfo.size, macInfo.size, def.enrich, ifAliases, useIps, scan.results]);
 
   const filtered = useMemo(() => {
     const f = filter.trim().toLowerCase();
@@ -141,6 +145,14 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
     const v = r[c];
     const t = v === undefined || v === '' ? '' : String(v);
     if (c === '_srcinfo' && r._map && t) return <a href={r._map} target="_blank" rel="noreferrer" title="Ver en el mapa">{t} ↗</a>;
+    if (c === '_ports') {
+      const sr = scan.results[r.address];
+      if (!sr) return scan.job?.running && scan.job.hosts.includes(r.address) ? <span className="muted">escaneando…</span> : '';
+      if (!sr.ports.length) return <span className="muted">ninguno{sr.partial ? ' (parcial)' : ''}</span>;
+      return <span className="ports" title={`${t}\nEscaneado ${new Date(sr.scannedAt).toLocaleString()}${sr.partial ? ' (parcial)' : ''}`}>
+        {sr.ports.map((p) => <span key={p.port} className="port">{p.port}{p.service && <span className="muted">({p.service})</span>}</span>)}
+        {sr.partial && <span className="muted small"> parcial</span>}</span>;
+    }
     if (t && IF_COLS.has(c)) return <IfName name={t} aliases={ifAliases} />;
     if (t && useIps && IP_COLS.has(c)) return <IpName value={t} byIp={hosts.byIp} />;
     return t;
@@ -182,6 +194,7 @@ export function ResourcePage({ def, readOnlyApp }: { def: ResourceDef; readOnlyA
         {canEdit && <button className="primary" onClick={() => setForm({ values: {} })}>+ Añadir</button>}
       </div>
       {err && <div className="error">{err}</div>}
+      {isLeases && <PortScanBar scan={scan} />}
 
       {form && def.fields && (
         <div className="card form">
