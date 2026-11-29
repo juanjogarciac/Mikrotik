@@ -209,6 +209,7 @@ function DropDetail({ ip, rule, hosts, lists, geo, banned, readOnly, onClose, on
   const [err, setErr] = useState('');
   const [raw, setRaw] = useState(false);
   const [eq, setEq] = useState('');
+  const [osint, setOsint] = useState<Osint>();
   const loadDetail = useCallback(() => api<Detail>(`/api/drops/detail?ip=${encodeURIComponent(ip)}&rule=${encodeURIComponent(rule)}`).then(setD).catch((e) => setErr(e.message)), [ip, rule]);
   useEffect(() => {
     loadDetail();
@@ -243,7 +244,8 @@ function DropDetail({ ip, rule, hosts, lists, geo, banned, readOnly, onClose, on
         {err && <div className="error">{err}</div>}
         {!r ? !err && <div className="muted">Cargando…</div> : <>
           <div className="purpose-box">{r.purpose}{r.dismissed ? <span className="badge" style={{ marginLeft: 8 }}>Descartada {new Date(r.dismissed).toLocaleString()}</span> : null}</div>
-          {!local && <Investigation ip={ip} row={r} geo={geo} ab={ab} />}
+          {!local && <Investigation ip={ip} onData={setOsint} />}
+          <AiExport text={buildAiReport(ip, d!, hosts, geo, ab, osint, local)} />
           <div className="grid2">
             <div className="card"><h3>Resumen del bloqueo</h3><KV items={[
               ['Sentido', r.dir === 'in' ? '▼ Entrante: la IP externa intentó entrar en tu red/router' : '▲ Saliente: un equipo de tu red intentó conectar con esta IP'],
@@ -313,76 +315,157 @@ export function DroppedPage({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-interface Inv {
-  ip: string; at: number; cached: boolean; aiEnabled: boolean; aiError: string;
-  ai: { text: string; verdict?: string; confidence?: string; model: string; at: number } | null;
-  osint: {
-    reverseDns: string[]; cloud: { provider: string; region?: string; service?: string }[];
-    tls: { subject?: string; org?: string; issuer?: string; san: string[]; validFrom?: string; validTo?: string } | null;
-    rdap: any; shodan: any;
-  };
+interface Osint {
+  reverseDns: string[]; cloud: { provider: string; region?: string; service?: string }[];
+  tls: { subject?: string; org?: string; issuer?: string; san: string[]; validFrom?: string; validTo?: string } | null;
+  rdap: any; shodan: any;
 }
+interface Inv { ip: string; at: number; cached: boolean; osint: Osint }
 
-/** Investigación de la IP pública: fuentes abiertas + análisis de Claude (si hay clave). */
-function Investigation({ ip, row, geo, ab }: { ip: string; row: DropRow; geo?: IpInfo; ab?: Abuse }) {
+/** Investigación de la IP pública con fuentes abiertas (DNS inverso, RDAP, Shodan, TLS, rangos de nubes). */
+function Investigation({ ip, onData }: { ip: string; onData: (o: Osint | undefined) => void }) {
   const [inv, setInv] = useState<Inv>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const run = useCallback((refresh = false) => {
     setBusy(true); setErr('');
-    api<Inv>('/api/investigate', { method: 'POST', body: { ip, refresh, context: {
-      dir: row.dir, rule: row.ruleComment || row.prefix, count: row.count, first: row.first, last: row.last,
-      ports: row.ports, srcPorts: row.srcPorts, protos: row.protos, iface: Object.keys(row.ifaces ?? {}).join(', ') || row.iface, purpose: row.purpose,
-      geo: geo && { country: geo.country, region: geo.region, city: geo.city, isp: geo.isp, org: geo.org, asn: geo.asn },
-      abuse: ab && { score: ab.score, reports: ab.reports, usage: ab.usage, domain: ab.domain, isp: ab.isp },
-    } } }).then(setInv).catch((e) => setErr(e.message)).finally(() => setBusy(false));
+    api<Inv>('/api/investigate', { method: 'POST', body: { ip, refresh } })
+      .then((x) => { setInv(x); onData(x.osint); }).catch((e) => setErr(e.message)).finally(() => setBusy(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ip]);
   useEffect(() => { run(false); }, [run]);
 
   const o = inv?.osint;
-  const v = (inv?.ai?.verdict ?? '').toLowerCase();
-  const vClass = v.startsWith('leg') ? 'ok' : v.startsWith('mal') ? 'bad' : v ? 'warn' : '';
   const sh = o?.shodan && !o.shodan.error ? o.shodan : null;
   const rd = o?.rdap && !o.rdap.error ? o.rdap : null;
   return (
     <div className="card investigation">
       <div className="toolbar" style={{ marginBottom: 8 }}>
         <h3 style={{ margin: 0 }}>Investigación de la IP</h3>
-        {inv?.ai?.verdict && <span className={'verdict ' + vClass}>{inv.ai.verdict}{inv.ai.confidence ? ` · confianza ${inv.ai.confidence}` : ''}</span>}
         <span className="spacer" />
         {inv && <span className="muted small">{inv.cached ? 'guardada' : 'consultada'} {new Date(inv.at).toLocaleString()}</span>}
         <button onClick={() => run(true)} disabled={busy}>{busy ? 'Investigando…' : '↻ Repetir consulta'}</button>
       </div>
-      {busy && !inv && <div className="muted">Consultando DNS inverso, registro RDAP, Shodan, certificado TLS y rangos de nubes{'…'} y analizando con IA (puede tardar hasta un minuto).</div>}
+      {busy && !inv && <div className="muted">Consultando DNS inverso, registro RDAP, Shodan, certificado TLS y rangos de nubes…</div>}
       {err && <div className="error">{err}</div>}
-      {inv && <>
-        {inv.ai ? <div className="ai-text">{inv.ai.text.split('\n').map((l, i) => {
-          const m = /^\s*\**([A-ZÁÉÍÓÚÑ ]{4,30})\**:\s*(.*)$/.exec(l);
-          return m ? <p key={i}><b>{m[1]}:</b> {m[2]}</p> : l.trim() ? <p key={i}>{l}</p> : null;
-        })}<div className="muted small">Análisis de {inv.ai.model} con búsqueda web. Puede equivocarse: contrasta con los datos de abajo.</div></div>
-          : <div className="muted small" style={{ marginBottom: 8 }}>{inv.aiError ? `Análisis con IA no disponible: ${inv.aiError}` : !inv.aiEnabled ? 'Para que la IA explique quién es y qué servicio hay detrás, configura ANTHROPIC_API_KEY (o el archivo /data/anthropic.key). Mientras tanto, estos son los datos de fuentes abiertas:' : ''}</div>}
-        <div className="grid3">
+      {o && <div className="grid3">
           <div><h4>Identidad</h4><KV items={[
-            ['DNS inverso', o!.reverseDns.join(', ') || 'sin registro PTR'],
-            ['Nube / CDN', o!.cloud.map((c) => [c.provider, c.region, c.service].filter(Boolean).join(' · ')).join(' | ')],
-            ['Certificado TLS (443)', o!.tls ? <>{o!.tls.subject}{o!.tls.org ? ` · ${o!.tls.org}` : ''}</> : 'sin HTTPS'],
-            ['Dominios del certificado', o!.tls?.san.length ? o!.tls.san.join(', ') : ''],
-            ['Emisor', o!.tls?.issuer], ['Válido hasta', o!.tls?.validTo],
+            ['DNS inverso', o.reverseDns.join(', ') || 'sin registro PTR'],
+            ['Nube / CDN', o.cloud.map((c) => [c.provider, c.region, c.service].filter(Boolean).join(' · ')).join(' | ')],
+            ['Certificado TLS (443)', o.tls ? <>{o.tls.subject}{o.tls.org ? ` · ${o.tls.org}` : ''}</> : 'sin HTTPS'],
+            ['Dominios del certificado', o.tls?.san.length ? o.tls.san.join(', ') : ''],
+            ['Emisor', o.tls?.issuer], ['Válido hasta', o.tls?.validTo],
           ]} /></div>
           <div><h4>Registro (RDAP / whois)</h4>{rd ? <KV items={[
             ['Red', [rd.name, rd.handle].filter(Boolean).join(' · ')], ['Rango', rd.cidr || rd.range], ['País', rd.country],
             ['Titular', rd.registrant ? [rd.registrant.name, rd.registrant.address].filter(Boolean).join(' · ') : ''],
             ['Contacto de abuso', rd.abuse?.email ? <a href={`mailto:${rd.abuse.email}`}>{rd.abuse.email}</a> : rd.abuse?.name],
             ['Notas', rd.remarks?.join(' · ')], ['Fechas', rd.events?.join(' · ')],
-          ]} /> : <div className="muted small">{o?.rdap?.error ? `Error: ${o.rdap.error}` : 'Sin datos'}</div>}</div>
+          ]} /> : <div className="muted small">{o.rdap?.error ? `Error: ${o.rdap.error}` : 'Sin datos'}</div>}</div>
           <div><h4>Shodan (exposición)</h4>{sh ? <KV items={[
             ['Puertos abiertos', sh.ports?.join(', ')], ['Nombres', sh.hostnames?.join(', ')], ['Etiquetas', sh.tags?.join(', ')],
             ['Software', sh.cpes?.slice(0, 8).join(', ')], ['Vulnerabilidades', sh.vulns?.length ? <span className="abuse bad">{sh.vulns.slice(0, 12).join(', ')}{sh.vulns.length > 12 ? '…' : ''}</span> : ''],
-          ]} /> : <div className="muted small">{o?.shodan?.error ? `Error: ${o.shodan.error}` : 'Shodan no tiene datos de esta IP'}</div>}</div>
-        </div>
-      </>}
+          ]} /> : <div className="muted small">{o.shodan?.error ? `Error: ${o.shodan.error}` : 'Shodan no tiene datos de esta IP'}</div>}</div>
+        </div>}
     </div>
   );
 }
 
+const AI_PROMPT = `Actúa como analista de seguridad de redes. Tengo un router MikroTik en casa / pequeña oficina y su firewall ha descartado tráfico con la IP pública que aparece abajo. Te paso todo lo que sé: el resumen del bloqueo, la regla que lo descartó, los equipos de mi red implicados, los datos de la IP (geolocalización, AbuseIPDB) y lo que devuelven fuentes abiertas (DNS inverso, RDAP/whois, Shodan, certificado TLS y rangos de nubes), además de una muestra de las líneas del log.
+
+Investiga a fondo (busca en la web si puedes: el dominio del certificado, el ASN, el operador, reportes de abuso, campañas conocidas, a qué servicio o aplicación corresponde) y quédate con la explicación más probable. Devuélveme las conclusiones en español, concretas, con estas secciones:
+
+VEREDICTO: Legítima, Sospechosa o Maliciosa, con tu nivel de confianza (alta, media o baja).
+QUIÉN ES: operador, servicio o dominio concreto y ubicación.
+QUÉ HA PASADO: qué intentaba ese tráfico (sentido, puertos, protocolo, regla) explicado en lenguaje claro y, si es saliente, qué equipo o aplicación de mi red lo ha provocado probablemente.
+RIESGO: valoración breve.
+RECOMENDACIÓN: qué hago (descartar como falso positivo, mantener el bloqueo, bloquear del todo, revisar un equipo, ajustar la regla…), con los pasos concretos si hay que cambiar algo en el MikroTik.
+FUENTES: páginas o datos en los que te basas.
+
+No inventes nada: si algo no se puede confirmar, dilo y explica qué dato me faltaría.`;
+
+/** Texto con el prompt y todos los datos del bloqueo, para pegarlo en cualquier IA. */
+function buildAiReport(ip: string, d: Detail, hosts: Hosts, geo: IpInfo | undefined, ab: Abuse | undefined, osint: Osint | undefined, local: boolean) {
+  const r = d.row;
+  const L: string[] = [AI_PROMPT, '', '=== DATOS ===', `IP investigada: ${ip}${local ? ' (de mi red local)' : ''}${hostName(hosts, ip) ? ` — ${hostName(hosts, ip)}` : ''}`, ''];
+  const kv = (k: string, v: unknown) => { if (v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length)) L.push(`- ${k}: ${Array.isArray(v) ? v.join(', ') : v}`); };
+  const cnt = (o?: Record<string, number>, f: (k: string) => string = (k) => k) => sorted(o).slice(0, 25).map(([k, v]) => `${f(k)} (${v})`).join(', ');
+  const dur = secs(r.first, r.last);
+
+  L.push('## Bloqueo');
+  kv('Sentido', r.dir === 'in' ? 'entrante (la IP externa intentó entrar en mi red/router)' : 'saliente (un equipo de mi red intentó conectar con la IP)');
+  kv('Intentos', r.count); kv('Primero', r.first); kv('Último', r.last); kv('Periodo', fmtDur(dur));
+  if (dur > 60) kv('Ritmo medio', `${(r.count / (dur / 3600)).toFixed(1)} intentos/hora`);
+  kv('Interfaz', Object.keys(r.ifaces ?? {}).join(', ') || r.iface);
+  kv('Puertos destino (veces)', cnt(r.ports)); kv('Puertos origen (veces)', cnt(r.srcPorts)); kv('Protocolos (veces)', cnt(r.protos));
+  kv('Equipos de mi red implicados (veces)', cnt(r.peers, (p) => (hostName(hosts, p) ? `${p} "${hostName(hosts, p)}"` : p)));
+  kv('Estimación automática de la intención', r.purpose);
+  if (r.dismissed) kv('Estado', `descartada por mí como falso positivo el ${new Date(r.dismissed).toLocaleString()}`);
+
+  L.push('', '## Regla del firewall que lo descartó');
+  kv('Comentario', r.ruleComment); kv('Log-prefix', r.prefix);
+  if (d.ruleProps) { for (const [k, v] of Object.entries(d.ruleProps)) if (k !== 'comment' && k !== 'log-prefix' && !k.startsWith('.')) kv(k, v); }
+  else kv('Estado', 'la regla ya no existe en el router');
+
+  if (!local) {
+    L.push('', '## IP externa');
+    kv('País', geo?.country); kv('Región / ciudad', [geo?.region, geo?.city].filter(Boolean).join(' · ')); kv('ISP', geo?.isp); kv('Organización', geo?.org); kv('ASN', geo?.asn ? `AS${geo.asn}` : '');
+    if (ab) { kv('AbuseIPDB score', `${ab.score}%`); kv('Reportes AbuseIPDB', ab.reports); kv('Tipo de uso', ab.usage); kv('Dominio', ab.domain); kv('ISP (AbuseIPDB)', ab.isp); kv('Último reporte', ab.lastReported); if (ab.whitelisted) kv('En lista blanca de AbuseIPDB', 'sí'); }
+    if (osint) {
+      const o = osint; const rd = o.rdap && !o.rdap.error ? o.rdap : null; const sh = o.shodan && !o.shodan.error ? o.shodan : null;
+      L.push('', '## Fuentes abiertas');
+      kv('DNS inverso', o.reverseDns.join(', ') || 'sin registro PTR');
+      kv('Nube / CDN', o.cloud.map((c) => [c.provider, c.region, c.service].filter(Boolean).join(' · ')).join(' | '));
+      kv('Certificado TLS en 443', o.tls ? [o.tls.subject, o.tls.org].filter(Boolean).join(' · ') : 'no responde HTTPS');
+      if (o.tls) { kv('Dominios del certificado', o.tls.san); kv('Emisor', o.tls.issuer); kv('Validez', [o.tls.validFrom, o.tls.validTo].filter(Boolean).join(' → ')); }
+      if (rd) {
+        kv('RDAP red', [rd.name, rd.handle].filter(Boolean).join(' · ')); kv('RDAP rango', rd.cidr || rd.range); kv('RDAP país', rd.country);
+        kv('RDAP titular', rd.registrant ? [rd.registrant.name, rd.registrant.address].filter(Boolean).join(' · ') : '');
+        kv('RDAP contacto de abuso', rd.abuse?.email || rd.abuse?.name); kv('RDAP notas', rd.remarks?.join(' · ')); kv('RDAP fechas', rd.events?.join(' · '));
+      } else kv('RDAP', o.rdap?.error ? `error: ${o.rdap.error}` : 'sin datos');
+      if (sh) { kv('Shodan puertos abiertos', sh.ports); kv('Shodan nombres', sh.hostnames); kv('Shodan etiquetas', sh.tags); kv('Shodan software', sh.cpes?.slice(0, 10)); kv('Shodan vulnerabilidades', sh.vulns?.slice(0, 20)); }
+      else kv('Shodan', o.shodan?.error ? `error: ${o.shodan.error}` : 'sin datos de esta IP');
+    } else L.push('', '(Los datos de fuentes abiertas aún no se habían cargado)');
+  }
+
+  const ev = d.events.slice(-30);
+  if (ev.length) {
+    L.push('', `## Muestra del log del router (últimos ${ev.length} de ${d.events.length} eventos guardados)`);
+    for (const e of ev) {
+      const sn = hostName(hosts, e.src), dn = hostName(hosts, e.dst);
+      L.push(`${e.time} ${e.chain} in:${e.inIf}${e.outIf && !/unknown/.test(e.outIf) ? ` out:${e.outIf}` : ''} ${e.proto}${e.flags ? ` (${e.flags})` : ''}${e.state ? ` ${e.state}` : ''} ${e.src}${e.sport ? ':' + e.sport : ''}${sn ? ` "${sn}"` : ''} -> ${e.dst}${e.dport ? ':' + e.dport : ''}${dn ? ` "${dn}"` : ''}${e.nat ? ` NAT ${e.nat}` : ''}${e.len ? ` len ${e.len}` : ''}`);
+    }
+  }
+  return L.join('\n');
+}
+
+async function copyText(t: string) {
+  if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(t); return; }
+  // http sin TLS: el portapapeles moderno no está disponible
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { if (!document.execCommand('copy')) throw new Error('copy'); } finally { ta.remove(); }
+}
+
+/** Bloque «Consultar con tu IA»: muestra el texto y lo copia al portapapeles. */
+function AiExport({ text }: { text: string }) {
+  const [show, setShow] = useState(false);
+  const [msg, setMsg] = useState('');
+  const copy = async () => {
+    try { await copyText(text); setMsg('✔ Copiado: pégalo en tu IA'); } catch { setShow(true); setMsg('No se pudo copiar automáticamente: selecciona el texto y cópialo'); }
+    setTimeout(() => setMsg(''), 4000);
+  };
+  return (
+    <div className="card">
+      <div className="toolbar" style={{ marginBottom: show ? 8 : 0 }}>
+        <h3 style={{ margin: 0 }}>Consultar con tu IA</h3>
+        <span className="muted small">Prompt + todos los datos de este bloqueo, listo para pegar en ChatGPT, Claude, Gemini…</span>
+        <span className="spacer" />
+        {msg && <span className="small">{msg}</span>}
+        <button className={'chip' + (show ? ' on' : '')} onClick={() => setShow(!show)}>Ver texto</button>
+        <button className="primary" onClick={copy}>📋 Copiar</button>
+      </div>
+      {show && <textarea className="ai-export" readOnly value={text} onFocus={(e) => e.currentTarget.select()} />}
+    </div>
+  );
+}

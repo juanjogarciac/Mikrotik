@@ -4,28 +4,20 @@ import { promises as dns } from 'node:dns';
 import tls from 'node:tls';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import Anthropic from '@anthropic-ai/sdk';
 import { config } from '../config.js';
 
 /**
  * Investigación a fondo de una IP pública (ventana de detalle de Dropped).
  * 1) Fuentes abiertas sin clave: DNS inverso, RDAP (registro/whois), Shodan InternetDB, certificado TLS del puerto 443
  *    (suele revelar el dominio real del servicio) y rangos publicados de AWS / Google Cloud / Cloudflare.
- * 2) Si hay clave de Anthropic (ANTHROPIC_API_KEY o DATA_DIR/anthropic.key), Claude cruza esos datos con búsquedas web
- *    y explica quién está detrás, qué servicio es y si el bloqueo es un ataque o un falso positivo.
- * Solo se envían a Claude la IP pública y los datos del bloqueo (puertos, protocolo, sentido, regla); nada de la red local.
+ * El navegador junta estos datos con los del bloqueo en un texto (con un prompt) para llevarlo a una IA externa.
  * Resultado cacheado 7 días en DATA_DIR/investigations.json.
  */
 
 const TTL = 7 * 24 * 3600_000;
-const MODEL = 'claude-opus-5-5';
 const file = () => join(config.dataDir, 'investigations.json');
 let cache: Record<string, any> = {};
 const save = async () => { await mkdir(config.dataDir, { recursive: true }); await writeFile(file(), JSON.stringify(cache)); };
-
-let fileKey = '';
-const loadKey = () => readFile(join(config.dataDir, 'anthropic.key'), 'utf8').then((k) => { fileKey = k.trim(); }).catch(() => { fileKey = ''; });
-const apiKey = () => process.env.ANTHROPIC_API_KEY || fileKey;
 
 const isPublic = (ip: string) => {
   if (isIP(ip) !== 4) return isIP(ip) === 6 && /^[23]/.test(ip);
@@ -113,77 +105,21 @@ async function cloud(ip: string) {
     .filter((h) => { const k = JSON.stringify(h); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
-// ---- Claude ----
-const SYSTEM = `Eres analista de seguridad de redes. Ayudas al dueño de una red doméstica/pequeña oficina con un router MikroTik a entender por qué su firewall ha descartado tráfico con una IP pública.
-Recibes datos de fuentes abiertas ya consultados (DNS inverso, RDAP/whois, Shodan InternetDB, certificado TLS, rangos de nubes, AbuseIPDB, geolocalización) y el resumen del bloqueo.
-Usa la búsqueda web para identificar quién opera la IP y qué servicio concreto hay detrás (por ejemplo: "AWS eu-central-1 (Fráncfort), dominio tmecosys.com: nube oficial de Thermomix / Cookidoo"), y busca reportes de abuso o campañas conocidas si los hay.
-Responde en español, conciso y concreto, en texto plano con estas secciones, cada una en su propia línea con el título en mayúsculas seguido de dos puntos:
-VEREDICTO: una sola palabra entre Legítima, Sospechosa o Maliciosa, y entre paréntesis la confianza (alta, media o baja).
-QUIÉN ES: operador, servicio/dominio y ubicación.
-QUÉ HA PASADO: interpreta el bloqueo (sentido, puertos, protocolo, regla) en lenguaje claro: qué intentaba el tráfico y qué equipo/aplicación de la red podría estar implicado si es saliente.
-RIESGO: valoración breve.
-RECOMENDACIÓN: qué hacer (descartar como falso positivo, mantener el bloqueo, bloquear del todo, revisar un equipo, ajustar la regla...).
-FUENTES: dominios o páginas consultadas.
-No inventes datos: si algo no se puede confirmar, dilo.`;
-
-async function askClaude(ip: string, osint: any, ctx: any) {
-  const client = new Anthropic({ apiKey: apiKey() });
-  const user = `IP: ${ip}\n\nBloqueo en el firewall:\n${JSON.stringify(ctx, null, 1)}\n\nDatos de fuentes abiertas:\n${JSON.stringify(osint, null, 1)}`;
-  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: user }];
-  let res: Anthropic.Beta.BetaMessage | undefined;
-  for (let i = 0; i < 4; i++) {
-    res = await client.beta.messages.create({
-      model: MODEL, max_tokens: 16000, system: SYSTEM, messages,
-      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-      output_config: { effort: 'medium' },
-      tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 6 }],
-    });
-    if (res.stop_reason !== 'pause_turn') break;
-    messages.splice(1, messages.length - 1, { role: 'assistant', content: res.content as any });
-  }
-  if (!res) throw new Error('Sin respuesta');
-  if (res.stop_reason === 'refusal') throw new Error('Claude ha declinado analizar esta IP');
-  const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim();
-  const verdict = /VEREDICTO:\s*([^\n(]+)(?:\(([^)]*)\))?/i.exec(text);
-  return { text, verdict: verdict?.[1]?.trim(), confidence: verdict?.[2]?.trim(), model: res.model, at: Date.now() };
-}
-
 export async function investigateRoutes(app: FastifyInstance) {
   try { cache = JSON.parse(await readFile(file(), 'utf8')); } catch { /* vacío */ }
-  await loadKey();
-  setInterval(loadKey, 60_000).unref();
 
-  app.get('/api/investigate/status', async () => ({ aiEnabled: !!apiKey() }));
-
-  app.post<{ Body: { ip?: string; context?: any; refresh?: boolean } }>('/api/investigate', async (req) => {
+  app.post<{ Body: { ip?: string; refresh?: boolean } }>('/api/investigate', async (req) => {
     const ip = String(req.body?.ip ?? '');
     if (!isIP(ip)) throw Object.assign(new Error('IP inválida'), { statusCode: 400 });
     if (!isPublic(ip)) throw Object.assign(new Error('Solo se investigan IPs públicas'), { statusCode: 400 });
     const old = cache[ip];
-    if (old && !req.body?.refresh && Date.now() - old.at < TTL && (old.ai || !apiKey())) return { ...old, cached: true, aiEnabled: !!apiKey() };
+    if (old && !req.body?.refresh && Date.now() - old.at < TTL) return { ip, at: old.at, osint: old.osint, cached: true };
 
     const [ptr, reg, idb, cert, clouds] = await Promise.all([
       rdns(ip), rdap(ip).catch((e) => ({ error: e.message })), internetDb(ip).catch((e) => ({ error: e.message })), tlsCert(ip), cloud(ip).catch(() => []),
     ]);
-    const osint = { reverseDns: ptr, rdap: reg, shodan: idb, tls: cert, cloud: clouds };
-    // contexto del bloqueo que manda el navegador: solo datos de la IP pública y del tráfico (se descartan IPs privadas)
-    const c = req.body?.context ?? {};
-    const ctx = {
-      sentido: c.dir === 'out' ? 'saliente (un equipo de la red intentó conectar con la IP)' : 'entrante (la IP intentó entrar en la red/router)',
-      regla: String(c.rule ?? '').slice(0, 200), intentos: Number(c.count) || undefined, primero: c.first, ultimo: c.last,
-      puertosDestino: c.ports, puertosOrigen: c.srcPorts, protocolos: c.protos, interfaz: c.iface,
-      geo: c.geo, abuseipdb: c.abuse, intencionEstimada: c.purpose,
-    };
-    let ai: any = null; let aiError = '';
-    if (apiKey()) {
-      try { ai = await askClaude(ip, osint, ctx); } catch (e: any) {
-        aiError = e instanceof Anthropic.AuthenticationError ? 'La clave de Anthropic no es válida'
-          : e instanceof Anthropic.RateLimitError ? 'Límite de uso de la API de Anthropic alcanzado; prueba más tarde'
-          : e instanceof Anthropic.APIError ? `API de Anthropic: ${e.status ?? ''} ${e.message}` : e?.message ?? String(e);
-      }
-    }
-    const out = { ip, at: Date.now(), osint, ai, aiError };
-    if (ai || !apiKey()) { cache[ip] = out; await save(); }
-    return { ...out, cached: false, aiEnabled: !!apiKey() };
+    const out = { ip, at: Date.now(), osint: { reverseDns: ptr, rdap: reg, shodan: idb, tls: cert, cloud: clouds } };
+    cache[ip] = out; await save();
+    return { ...out, cached: false };
   });
 }

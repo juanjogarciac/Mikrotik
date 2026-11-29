@@ -132,8 +132,6 @@ table.events td { font-size:12.5px; max-width:none; } tr.rawline td { background
 .dismiss-btn { background:#12261a; border-color:var(--ok); color:#7ee787; } .dismiss-btn.on { background:#21262d; border-color:var(--line); color:var(--text); }
 .investigation { border-color:#3d444d; } .investigation h4 { margin:0 0 6px; color:var(--mut); font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
 .grid3 { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; margin-top:10px; }
-.ai-text { background:#0d1117; border:1px solid var(--line); border-radius:6px; padding:10px 14px; } .ai-text p { margin:4px 0; }
-.verdict { padding:2px 10px; border-radius:12px; font-weight:600; font-size:13px; border:1px solid var(--line); }
-.verdict.ok { color:#7ee787; border-color:var(--ok); background:#12261a; } .verdict.bad { color:#ffaba8; border-color:var(--bad); background:#3d1418; } .verdict.warn { color:#e3b341; border-color:#9e6a03; background:#2b2111; }
+.ai-export { width:100%; min-height:260px; max-height:50vh; font-family:ui-monospace,monospace; font-size:12px; background:#0d1117; color:inherit; border:1px solid var(--line); border-radius:6px; padding:8px; box-sizing:border-box; }
 .actbtns button.icon.on-ok { border-color:var(--ok); background:#12261a; }
 .investigation .toolbar .spacer { flex:1; }
