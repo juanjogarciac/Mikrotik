@@ -12,7 +12,7 @@ import { audit } from '../audit.js';
  * Modos: "quick" (puertos habituales) o "full" (1-65535).
  */
 
-const SERVICES: Record<number, string> = {
+export const SERVICES: Record<number, string> = {
   20: 'ftp-data', 21: 'ftp', 22: 'ssh', 23: 'telnet', 25: 'smtp', 53: 'dns', 67: 'dhcp', 69: 'tftp', 80: 'http', 81: 'http-alt', 88: 'kerberos',
   110: 'pop3', 111: 'rpcbind', 119: 'nntp', 123: 'ntp', 135: 'msrpc', 137: 'netbios-ns', 139: 'netbios-ssn', 143: 'imap', 161: 'snmp',
   179: 'bgp', 389: 'ldap', 443: 'https', 445: 'smb', 465: 'smtps', 500: 'ike', 515: 'printer', 548: 'afp', 554: 'rtsp', 587: 'submission',

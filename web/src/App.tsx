@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { api } from './api';
 import { Dashboard, Torch, Traffic } from './pages';
 import { FirewallPage } from './FirewallPage';
+import { CaptureView, CapturesPage } from './captures';
 import { ResourcePage } from './ResourcePage';
 import { ListsPage } from './iplists';
 import { RESOURCES } from './resources';
@@ -48,6 +49,7 @@ export default function App() {
         <NavLink to="/">Resumen</NavLink>
         <NavLink to="/traffic">Tráfico</NavLink>
         <NavLink to="/torch">Análisis</NavLink>
+        <NavLink to="/capturas">Capturas</NavLink>
         {groups.map((g) => (
           <div key={g}><div className="group">{g}</div>
             {RESOURCES.filter((r) => r.group === g).map((r) => <NavLink key={r.key} to={`/${g.toLowerCase()}/${r.key}`}>{r.title}</NavLink>)}
@@ -64,6 +66,8 @@ export default function App() {
           <Route path="/torch" element={<Torch readOnlyApp={me.readOnly} onGoto={nav} />} />
           {RESOURCES.map((r) => <Route key={r.key} path={`/${r.group!.toLowerCase()}/${r.key}`} element={r.firewall ? <FirewallPage key={r.key} def={r} readOnlyApp={me.readOnly} /> : <ResourcePage key={r.key} def={r} readOnlyApp={me.readOnly} />} />)}
           <Route path="/listas" element={<ListsPage />} />
+          <Route path="/capturas" element={<CapturesPage />} />
+          <Route path="/capturas/:id" element={<CaptureView readOnly={me.readOnly} />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>

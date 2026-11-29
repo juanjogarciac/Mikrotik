@@ -30,6 +30,7 @@ const MAX_PER_RULE = 500;
 const MAX_DURATION_MS = 15 * 60_000;
 const MAX_SAVED = 20;
 const MAX_PENDING = 5000;
+const MAX_ALL = 20000; // muestra de todos los paquetes (clasificados o no) para el análisis
 
 interface Pkt { t: number; iface: string; dir: string; src: string; sport?: number; dst: string; dport?: number; proto: string; size: number; smac?: string; dmac?: string }
 interface Parsed extends Pkt { s: number; d: number }
@@ -40,7 +41,7 @@ interface Rule {
 interface Capture {
   id: string; startedAt: number; endedAt?: number; iface?: string; running: boolean;
   rules: Map<string, Rule>; stats: Record<string, { hits: number; matched: number }>;
-  packets: Map<string, Pkt[]>; seen: number; ignored: number; buf: Parsed[]; last: Map<string, number>;
+  packets: Map<string, Pkt[]>; all: Pkt[]; seen: number; ignored: number; buf: Parsed[]; last: Map<string, number>;
   stream?: RStream; timer?: NodeJS.Timeout; killer?: NodeJS.Timeout; error?: string; rawSample?: unknown; ticking?: boolean;
 }
 
@@ -241,6 +242,7 @@ async function tick(c: Capture) {
     }
     const buf = c.buf.splice(0);
     for (const p of buf) {
+      if (c.all.length < MAX_ALL) { const { s: _s, d: _d, ...pkt } = p; c.all.push(pkt); }
       for (const rule of hot) {
         if (rule.dir !== 'any' && p.dir && p.dir !== rule.dir) continue;
         if (!rule.test(p)) continue;
@@ -268,7 +270,7 @@ async function persist(c: Capture) {
   await mkdir(dir(), { recursive: true });
   const rules = [...c.rules.values()].filter((r) => c.stats[r.key]).map(({ test: _t, ...r }) => r);
   await writeFile(join(dir(), `${c.id}.json`), JSON.stringify({
-    meta: summary(c), rules, stats: c.stats, packets: Object.fromEntries(c.packets),
+    meta: summary(c), rules, stats: c.stats, packets: Object.fromEntries(c.packets), all: c.all,
   }));
   const files = (await readdir(dir())).filter((f) => f.endsWith('.json')).sort();
   for (const f of files.slice(0, Math.max(0, files.length - MAX_SAVED))) await unlink(join(dir(), f)).catch(() => {});
@@ -289,7 +291,7 @@ async function startCapture(iface?: string): Promise<Capture> {
   if (current?.running) throw Object.assign(new Error('Ya hay una captura en curso'), { statusCode: 409 });
   const c: Capture = {
     id: new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 6),
-    startedAt: Date.now(), iface, running: true, rules: await loadRules(), stats: {}, packets: new Map(),
+    startedAt: Date.now(), iface, running: true, rules: await loadRules(), stats: {}, packets: new Map(), all: [],
     seen: 0, ignored: 0, buf: [], last: await counters(),
   };
   current = c;
@@ -318,7 +320,7 @@ async function startCapture(iface?: string): Promise<Capture> {
   return c;
 }
 
-async function readSaved(id: string) {
+export async function readSaved(id: string) {
   if (!ID.test(id)) throw Object.assign(new Error('ID inválido'), { statusCode: 400 });
   try { return JSON.parse(await readFile(join(dir(), `${id}.json`), 'utf8')); }
   catch { throw Object.assign(new Error('Captura no encontrada'), { statusCode: 404 }); }
