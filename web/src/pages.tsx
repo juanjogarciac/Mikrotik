@@ -5,7 +5,7 @@ import { PALETTE, TrafficChart, type Dir, type Point } from './TrafficChart';
 import { IfName, IpName, ifText, setIfAlias, useIfAliases } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
 import { BanButton, useBanned } from './ban';
-import { AbuseScore, isAbusive, useAbuse, useIpLists } from './iplists';
+import { AbuseScore, useAbuse, useIpLists } from './iplists';
 
 /** Botón para poner / quitar el alias de una interfaz (se guarda en la app, no en el router). */
 function AliasButton({ name, aliases }: { name: string; aliases: Record<string, string> }) {
@@ -218,7 +218,7 @@ function TorchSummary({ rows, byIp, running, dir, canBan }: { rows: IpSummary[];
           { key: '_st', label: 'Estado', get: (r) => (banned.has(r.ip) ? 'banned' : ''),
             render: (r) => (banned.has(r.ip) ? <span className="banned-badge">Bloqueada</span> : null) },
           { key: '_a', label: '', sortable: false, render: (r) => (canBan ? <BanButton ip={r.ip} banned={banned} local={isPrivateIp(r.ip) || byIp.has(r.ip)} /> : null) },
-        ]} rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : isAbusive(lists, r.ip) ? 'st-row-untrusted' : '')} />
+        ]} rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : '')} />
     </div>
   );
 }

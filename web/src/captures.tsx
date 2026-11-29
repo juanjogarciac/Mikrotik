@@ -4,7 +4,7 @@ import { api, fmtBytes } from './api';
 import { DataTable } from './sort';
 import { IpName } from './aliases';
 import { isPrivateIp, useHosts, useIpInfo } from './lookup';
-import { AbuseButton, AbuseScore, isAbusive, useAbuse, useIpLists } from './iplists';
+import { AbuseButton, AbuseScore, useAbuse, useIpLists } from './iplists';
 import { BanButton, useBanned } from './ban';
 
 /** Capturas de paquetes guardadas (botón «Capturar» del firewall): listado, borrado y pre-análisis. */
@@ -183,7 +183,7 @@ export function CaptureView({ readOnly }: { readOnly: boolean }) {
         <div className="card">
           <h3 style={{ marginTop: 0 }}>IPs públicas</h3>
           <DataTable rows={a.external.map((e) => ({ ...e, _geo: geo(e.ip), _isp: info.get(e.ip)?.isp ?? info.get(e.ip)?.org ?? '' }))} rowKey={(r) => r.ip} initial={{ key: 'bytes', dir: -1 }} empty="—"
-            rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : isAbusive(lists, r.ip) ? 'st-row-untrusted' : '')}
+            rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : '')}
             columns={[
               { key: 'ip', label: 'IP', render: (r) => <IpName value={r.ip} byIp={hosts.byIp} /> },
               { key: 'bytes', label: 'Volumen', render: (r) => fmtBytes(r.bytes) },

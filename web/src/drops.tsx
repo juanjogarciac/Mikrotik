@@ -3,7 +3,7 @@ import { api } from './api';
 import { DataTable } from './sort';
 import { IpName } from './aliases';
 import { isPrivateIp, normMac, useHosts, useIpInfo, useMacInfo, type IpInfo } from './lookup';
-import { isAbusive, useAbuse, useIpLists, type Abuse } from './iplists';
+import { useAbuse, useIpLists, type Abuse } from './iplists';
 import { BanButton, useBanned } from './ban';
 
 /** Historial de IPs descartadas por las reglas drop de raw (a partir del log del router). */
@@ -165,7 +165,7 @@ export function DropHistory({ readOnly }: { readOnly: boolean }) {
         </div>
       )}
       <DataTable rows={rows} rowKey={(r) => `${r.ip}|${r.rule}`} initial={{ key: 'last', dir: -1 }} empty="Aún no hay bloqueos registrados"
-        rowClass={(r) => (r.dismissed ? 'off' : banned.has(r.ip) ? 'banned-row' : isAbusive(lists, r.ip) ? 'st-row-untrusted' : '')}
+        rowClass={(r) => (banned.has(r.ip) ? 'banned-row' : '')}
         columns={[
           { key: 'last', label: 'Último', render: (r) => <span className="nowrap" title={`Primero: ${r.first}\nÚltimo: ${r.last}`}>{shortDate(r.last)}</span> },
           { key: 'ip', label: 'IP', render: (r) => <IpName value={r.ip} byIp={hosts.byIp} /> },
